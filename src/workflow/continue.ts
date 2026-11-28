@@ -11,6 +11,7 @@ import { assembleTaskDeck, readTaskSession, readTaskRevision, deckLink, presentT
 import { submissionNote } from '../generation/image-intent.js';
 import { reuseCompletedPages, SampleReferenceEvidenceError } from './reuse.js';
 import { ensurePlanningContext } from '../planning/context.js';
+import { markdownFileImage } from '../project/markdown-link.js';
 
 export async function taskReply(root: string): Promise<WorkflowReply> {
   const s = await readTask(root);
@@ -26,7 +27,7 @@ export async function taskReply(root: string): Promise<WorkflowReply> {
       const artifact = result.pages[0]?.artifact;
       if (!artifact) throw new Error('Sample image is missing');
       await validateImage(root, artifact);
-      sample = `未通过检查的样页：[查看样页](<${await taskPath(root, artifact.path)}>)\n`;
+      sample = `未通过检查的样页\n\n${await markdownFileImage('查看样页', await taskPath(root, artifact.path))}\n\n`;
     }
     return { kind: 'decision', id: s.pendingDecision.id, stage: 'quality-review', view: `${sample}图片检查发现问题，请确认需要调整的页面或内容；使用 revise-plan 提交修改要求。未通过页面不会进入交付。`, details: qa };
   }
@@ -53,7 +54,8 @@ export async function taskReply(root: string): Promise<WorkflowReply> {
     }
     const reusedSlideIds = preview.pages.filter(p => p.cached).map(p => p.slideId);
     const generationPageCount = preview.pages.length - reusedSlideIds.length;
-    return { kind: 'decision', id: s.pendingDecision.id, stage: s.stage, view: `样页：${await taskPath(root, result.pages[0].artifact!.path)}\n确认无修改后复用样页及其他未变页面（整套 ${plan.slides.length} 页，复用 ${reusedSlideIds.length} 页，新生成 ${generationPageCount} 页，默认最多新增 ${generationPageCount} 次外部调用）。`, details: { sample: result.pages[0].artifact, promptsPath, submissionNote: submissionNote(job.generationIntent), ...(job.styleLock.referencePolicy === 'required' ? { referenceDirection } : {}), references: [...(job.styleLock.referencePolicy === 'required' ? [{ ...result.pages[0].artifact!, role: 'art-direction' }] : []), ...plan.references], pageCount: plan.slides.length, generationPageCount, reusedSlideIds, callBudget: generationPageCount, output: `${root}/generation`, executor: 'ai-image-to-ppt' } };
+    const sampleMarkdown = await markdownFileImage('实际样页', await taskPath(root, result.pages[0].artifact!.path));
+    return { kind: 'decision', id: s.pendingDecision.id, stage: s.stage, view: `${sampleMarkdown}\n\n确认无修改后复用样页及其他未变页面（整套 ${plan.slides.length} 页，复用 ${reusedSlideIds.length} 页，新生成 ${generationPageCount} 页，默认最多新增 ${generationPageCount} 次外部调用）。`, details: { sample: result.pages[0].artifact, promptsPath, submissionNote: submissionNote(job.generationIntent), ...(job.styleLock.referencePolicy === 'required' ? { referenceDirection } : {}), references: [...(job.styleLock.referencePolicy === 'required' ? [{ ...result.pages[0].artifact!, role: 'art-direction' }] : []), ...plan.references], pageCount: plan.slides.length, generationPageCount, reusedSlideIds, callBudget: generationPageCount, output: `${root}/generation`, executor: 'ai-image-to-ppt' } };
   }
   if (!s.currentDeck) throw new Error('Current complete PPTX missing');
   return { kind: 'decision', id: s.pendingDecision.id, stage: 'deck-review', view: `${deckLink(root, s.currentDeck)}\n修改某页 / 返回修改内容或风格 / 确认交付`, details: s.currentDeck };

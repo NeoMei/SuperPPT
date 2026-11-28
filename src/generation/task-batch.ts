@@ -7,6 +7,7 @@ import { ResolvedStyleSchema } from '../styles/schemas.js';
 import { CatalogReferenceSchema, generationReferences, referenceDirection, assertReferencesUsed } from './style-reference.js';
 import { GenerationIntentSchema, submissionNote } from './image-intent.js';
 import { PlanBundleSchema } from '../workflow/contracts.js';
+import { markdownFileImage } from '../project/markdown-link.js';
 
 export const FileRef = z.object({ path: z.string(), sha256: z.string().regex(/^[a-f0-9]{64}$/) });
 export const TaskStyleSchema = z.object({ recipe: ResolvedStyleSchema, catalogReference: CatalogReferenceSchema.optional(), referencePolicy: z.literal('required').optional(), representativeSlideId: z.string().uuid(), approvalState: z.enum(['provisional', 'approved']), approvedSample: FileRef.nullable(), references: z.array(FileRef.extend({ role: z.enum(['art-direction', 'content-reference']) })).default([]), applyDependencyDefaultStyle: z.literal(false) });
@@ -111,9 +112,12 @@ export async function readPageProgress(root: string, jobId: string, slideId: str
     const slide = plan.outline.slides.find(page => page.id === slideId);
     if (!slide) throw new Error('Progress page is absent from the plan');
     await validateImage(root, artifact);
-    return { jobId, slideId, pageNumber: slide.order + 1, totalPages: plan.outline.slides.length,
+    const absolutePath = await taskPath(root, artifact.path);
+    const pageNumber = slide.order + 1;
+    return { jobId, slideId, pageNumber, totalPages: plan.outline.slides.length,
       completedPages: job.pages.filter(page => !!checkpoint.completed[page.slideId]).length,
-      absolutePath: await taskPath(root, artifact.path), sha256: artifact.sha256,
+      absolutePath, sha256: artifact.sha256,
+      previewMarkdown: await markdownFileImage(`第 ${pageNumber} 页生成预览`, absolutePath),
       source: requested.cached ? 'cached' as const : 'generated' as const, qa: 'pending' as const };
   });
 }
