@@ -133,18 +133,27 @@ function makeEmbeddedIrHtmlSlide(title: string, body: string): string {
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><script type="application/vnd.superppt.slide+json">${JSON.stringify(layout)}</script></head><body></body></html>`;
 }
 
-test('exports the measured padding of each native table cell', { skip: !findChromeExecutable() }, async t => {
+test('exports measured text padding and native table cell padding and borders', { skip: !findChromeExecutable() }, async t => {
   const dir = await mkdtemp(join(tmpdir(), 'superppt-cell-padding-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const outPptx = join(dir, 'table.pptx');
   const html = `<main data-pptx-slide style="width:1280px;height:720px"><table><tr>
-    <td style="padding:0 4px 2px 12px">A</td><td style="padding:8px 20px 4px 0">B</td>
-  </tr></table></main>`;
+    <td style="padding:0 4px 2px 12px">A</td><td style="padding:8px 20px 4px 0;border-bottom:2px solid #123456">B</td>
+  </tr></table><p style="padding:3px 6px 9px 12px">Text</p></main>`;
   await buildPptxFromHtmlSlides([{ id: 'cells', html }], outPptx, { trustedRoot: dir });
   const archive = await readBoundedPptxArchiveFile(outPptx);
   const xml = await archive.file('ppt/slides/slide1.xml')!.async('string');
   assert.match(xml, /<a:tcPr marL="114300" marR="38100" marT="0" marB="19050"/);
   assert.match(xml, /<a:tcPr marL="0" marR="190500" marT="76200" marB="38100"/);
+  const cells = [...xml.matchAll(/<a:tcPr\b[\s\S]*?<\/a:tcPr>/g)].map(match => match[0]);
+  assert.equal((cells[0]!.match(/<a:noFill\/>/g) ?? []).length, 4);
+  assert.equal((cells[1]!.match(/<a:noFill\/>/g) ?? []).length, 3);
+  assert.match(cells[1]!, /<a:lnB w="19050"[^>]*><a:solidFill><a:srgbClr val="123456"/);
+  const body = xml.match(/<a:bodyPr[^>]* lIns="(\d+)" tIns="(\d+)" rIns="(\d+)" bIns="(\d+)"/);
+  assert.ok(body);
+  for (const [i, px] of [12, 3, 6, 9].entries()) {
+    assert.ok(Math.abs(Number(body[i + 1]) / 9525 - px) < 0.01, body[0]);
+  }
 });
 
 test('HTML-to-PPTX engine enforces exact 16:9 EMU, normalized roundRect radius, CJK font triad, soft shadow, native doughnut & zero errors', async t => {

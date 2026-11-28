@@ -139,11 +139,12 @@ export async function buildPptxFromSlideLayouts(
           const name = nextName('text');
           const shapeType = el.rounded ? prs.ShapeType.roundRect : prs.ShapeType.rect;
           const hasBox = Boolean(el.fillColor || (el.borderColor && el.borderPt > 0) || el.shadow);
+          // PptxGenJS 4 maps text-box inputs to left, right, bottom, top.
           const margin = [
-            Math.round(el.marginTIn * 72),
-            Math.round(el.marginRIn * 72),
-            Math.round(el.marginBIn * 72),
-            Math.round(el.marginLIn * 72),
+            el.marginLIn * 72,
+            el.marginRIn * 72,
+            el.marginBIn * 72,
+            el.marginTIn * 72,
           ] as [number, number, number, number];
           slide.addText(buildTextProps(el.paragraphs, layout.fontName) as Parameters<typeof slide.addText>[0], {
             x: el.xIn,
@@ -170,7 +171,11 @@ export async function buildPptxFromSlideLayouts(
             text: buildTextProps(cell.paragraphs, layout.fontName),
             options: {
               fill: cell.fillColor ? { color: cleanHex(cell.fillColor) } : undefined,
-              border: { type: 'solid', pt: 0.75, color: cleanHex(cell.borderColor) },
+              border: cell.borders
+                ? cell.borders.map(border => border
+                  ? { type: 'solid', pt: border.widthPt, color: cleanHex(border.color) }
+                  : { type: 'none' })
+                : { type: 'solid', pt: 0.75, color: cleanHex(cell.borderColor) },
               valign: cell.valign,
               margin: tableMargin(cell.paddingPt),
               ...(cell.colSpan ? { colspan: cell.colSpan } : {}),

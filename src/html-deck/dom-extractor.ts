@@ -518,6 +518,17 @@ function extractLayout() {
     return { rows, colWidthsIn };
   }
 
+  function tableCellBorders(cs) {
+    const visible = visibleBorders(cs);
+    if (visible.some(border => border.style !== 'solid')) {
+      throw new Error('Unsupported CSS table cell border style; use solid borders');
+    }
+    return borderSides.map(side => {
+      const border = visible.find(border => border.side === side);
+      return border ? { widthPt: pxToPt(border.width), color: border.color } : null;
+    });
+  }
+
   function tableFill(element, table) {
     for (let layer = element; layer; layer = layer.parentElement) {
       const style = getComputedStyle(layer);
@@ -657,7 +668,7 @@ function extractLayout() {
           return {
             paragraphs: extractParagraphs(td, defaultFont),
             fillColor: tableFill(td, el),
-            borderColor: toHex(tcs.borderBottomColor) || '#E2E8F0',
+            borders: tableCellBorders(tcs),
             valign: parseValign(tcs),
             paddingPt: borderSides.map(side => pxToPt(parseFloat(tcs['padding' + side]) || 0)),
             ...(td.colSpan > 1 ? { colSpan: td.colSpan } : {}),
@@ -667,7 +678,7 @@ function extractLayout() {
         // The native writer expects a complete grid after applying row spans.
         for (let column = endColumn; column < colWidthsIn.length; column += 1) {
           if (trailingSpans[column - endColumn]) continue;
-          row.push({ paragraphs: [], fillColor: tableFill(trs[index], el), borderColor: '#E2E8F0', valign: 'middle' });
+          row.push({ paragraphs: [], fillColor: tableFill(trs[index], el), borders: [null, null, null, null], paddingPt: [0, 0, 0, 0], valign: 'middle' });
         }
         return row;
       });

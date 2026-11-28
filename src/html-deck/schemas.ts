@@ -167,8 +167,10 @@ export const TextElementSchema = z.object({
 }).strict();
 
 const paddingPt = z.number().nonnegative();
+const cellBorder = z.object({ widthPt: z.number().positive(), color: HexColorSchema }).strict().nullable();
 
 export const TableCellSchema = z.object({
+  borders: z.tuple([cellBorder, cellBorder, cellBorder, cellBorder]).optional(),
   paddingPt: z.tuple([paddingPt, paddingPt, paddingPt, paddingPt]).optional(),
   paragraphs: z.array(TextParagraphSchema),
   fillColor: HexColorSchema.nullable().default('#FFFFFF'),
