@@ -243,6 +243,7 @@ function extractLayout() {
         if (isSuppressed(cs)) return;
         if (cs.visibility === 'visible') {
           checkVisualStyle(node, cs);
+          if (node !== el) assertUnpaintedTextDescendant(node, cs);
           if (node.tagName === 'BR') {
             lineBreak(textStyle(cs, toHex(cs.color) || '#1E293B'));
             return;
@@ -257,19 +258,22 @@ function extractLayout() {
   }
 
   function extractParagraphs(el, defaultFont) {
-    const cs = getComputedStyle(el);
-    const children = contentChildren(el);
-    const childBlocks = children.filter(c => blockTags.has(c.tagName));
-    if (childBlocks.length > 0) {
-      if (childBlocks.length !== children.length || hasDirectText(el, cs)) {
-        throw new Error('Unsupported mixed inline and block content in <' + el.localName + '>');
-      }
-    }
     const paragraphs = [];
-    for (const block of childBlocks.length ? childBlocks : [el]) {
+    function extractBlock(block) {
+      const style = getComputedStyle(block);
+      if (isSuppressed(style)) return;
+      if (block !== el && style.visibility === 'visible') assertUnpaintedTextDescendant(block, style);
+      const children = contentChildren(block).filter(child => !isSuppressed(getComputedStyle(child)));
+      const childBlocks = children.filter(child => blockTags.has(child.tagName) || getComputedStyle(child).display !== 'inline');
+      if (childBlocks.length) {
+        if (childBlocks.length !== children.length || (style.visibility === 'visible' && hasDirectText(block, style))) {
+          throw new Error('Unsupported mixed inline and block content in <' + block.localName + '>');
+        }
+        for (const child of childBlocks) extractBlock(child);
+        return;
+      }
       const runs = collectRuns(block, defaultFont);
-      if (!runs.length) continue;
-      const style = block === el ? cs : getComputedStyle(block);
+      if (!runs.length) return;
       const fontSize = parseFloat(style.fontSize) || 15;
       const lineHeight = parseFloat(style.lineHeight);
       const lineSpacing = Number.isFinite(lineHeight)
@@ -277,6 +281,7 @@ function extractLayout() {
       const spaceAfterPt = block === el ? 0 : Math.max(0, pxToPt(parseFloat(style.marginBottom) || 0));
       paragraphs.push({ runs, align: parseAlign(style), lineSpacing, spaceAfterPt });
     }
+    extractBlock(el);
     return paragraphs;
   }
 
@@ -370,6 +375,36 @@ function extractLayout() {
     if (cs.display === 'list-item' && (cs.listStyleType !== 'none' || cs.listStyleImage !== 'none')) {
       throw new Error('Unsupported CSS list marker on <' + el.localName + '>; use editable text or list-style: none');
     }
+  }
+
+  const borderSides = ['Top', 'Right', 'Bottom', 'Left'];
+
+  function visibleBorders(cs) {
+    return borderSides.flatMap(side => {
+      const width = parseFloat(cs['border' + side + 'Width']);
+      const color = width > 0 ? toHex(cs['border' + side + 'Color']) : null;
+      return color ? [{ side, width, color, style: cs['border' + side + 'Style'] }] : [];
+    });
+  }
+
+  function assertUnpaintedTextDescendant(el, cs) {
+    if (toHex(cs.backgroundColor) || visibleBorders(cs).length || hasShadow(cs)) {
+      throw new Error('Unsupported painted text descendant <' + el.localName + '>; use a separate shape');
+    }
+  }
+
+  function addDivider(box, border) {
+    if (!border) return;
+    const width = pxToIn(border.width);
+    const horizontal = border.side === 'Top' || border.side === 'Bottom';
+    elements.push({
+      kind: 'rect',
+      xIn: border.side === 'Right' ? box.xIn + box.wIn - width : box.xIn,
+      yIn: border.side === 'Bottom' ? box.yIn + box.hIn - width : box.yIn,
+      wIn: horizontal ? box.wIn : width,
+      hIn: horizontal ? width : box.hIn,
+      fillColor: border.color,
+    });
   }
 
   function chartArray(el, name) {
@@ -629,11 +664,19 @@ function extractLayout() {
     }
 
     const fillColor = toHex(cs.backgroundColor);
-    const borderWidthPx = parseFloat(cs.borderTopWidth) || parseFloat(cs.borderLeftWidth) || 0;
-    const borderColor = borderWidthPx > 0 ? (toHex(cs.borderTopColor) || toHex(cs.borderLeftColor)) : null;
     const radiusPx = parseFloat(cs.borderTopLeftRadius) || 0;
+    const borders = visibleBorders(cs);
+    const uniformBorder = borders.length === 4
+      && borders.every(border => border.width === borders[0].width && border.color === borders[0].color);
+    if (borders.some(border => border.style !== 'solid')
+      || (borders.length && !uniformBorder && (borders.length !== 1 || radiusPx > 0))) {
+      throw new Error('Unsupported CSS border on <' + el.localName + '>; use a uniform solid border or a straight divider');
+    }
+    const divider = borders.length === 1 ? borders[0] : null;
+    const borderColor = uniformBorder ? borders[0].color : null;
+    const borderPt = uniformBorder ? pxToPt(borders[0].width) : 0;
     const shadow = hasShadow(cs);
-    const isVisualBox = Boolean(fillColor || (borderColor && borderWidthPx > 0) || shadow);
+    const isVisualBox = Boolean(fillColor || borderColor || shadow);
 
     const children = contentChildren(el);
     const isInlineOnly = children.every(function isSimpleInline(child) {
@@ -642,6 +685,8 @@ function extractLayout() {
         && style.position === 'static' && !child.matches(markerSelector)
         && contentChildren(child).every(isSimpleInline);
     });
+    const inset = side => pxToIn((parseFloat(cs['padding' + side]) || 0)
+      + (parseFloat(cs['border' + side + 'Width']) || 0));
     const directText = hasDirectText(el, cs);
     if (!isInlineOnly && directText) {
       throw new Error('Unsupported mixed text and layout elements in <' + el.localName + '>; wrap direct text in a separate element');
@@ -656,18 +701,19 @@ function extractLayout() {
           xIn: box.xIn, yIn: box.yIn, wIn: box.wIn, hIn: box.hIn,
           paragraphs,
           valign: parseValign(cs),
-          marginLIn: pxToIn(parseFloat(cs.paddingLeft) || 0),
-          marginRIn: pxToIn(parseFloat(cs.paddingRight) || 0),
-          marginTIn: pxToIn(parseFloat(cs.paddingTop) || 0),
-          marginBIn: pxToIn(parseFloat(cs.paddingBottom) || 0),
+          marginLIn: inset('Left'),
+          marginRIn: inset('Right'),
+          marginTIn: inset('Top'),
+          marginBIn: inset('Bottom'),
           fillColor,
           borderColor,
-          borderPt: pxToPt(borderWidthPx),
+          borderPt,
           rounded: radiusPx >= 1,
           radiusIn: pxToIn(radiusPx),
           shadow,
           wordWrap: cs.textWrapMode !== 'nowrap' && cs.whiteSpace !== 'nowrap' && cs.whiteSpace !== 'pre',
         });
+        addDivider(box, divider);
         return;
       }
     }
@@ -678,13 +724,14 @@ function extractLayout() {
         xIn: box.xIn, yIn: box.yIn, wIn: box.wIn, hIn: box.hIn,
         fillColor,
         borderColor,
-        borderPt: pxToPt(borderWidthPx),
+        borderPt,
         rounded: radiusPx >= 1,
         radiusIn: pxToIn(radiusPx),
         shadow,
       });
     }
 
+    addDivider(box, divider);
     for (const child of children) walk(child);
   }
 

@@ -162,6 +162,25 @@ test('keeps explicitly visible descendants of visibility-hidden block and inline
   assert.deepEqual(text, ['Visible block', 'Start visible inline']);
 });
 
+test('keeps a bottom-only divider as a native shape and nested table text as separate paragraphs', browserTest, async () => {
+  const layout = await extractSlideLayoutFromHtml(slide(`
+    <div style="width:400px;height:0;border-bottom:2px solid #0d9488"></div>
+    <table style="width:400px"><tr><td><div><p>First</p><p>Second</p></div></td></tr></table>
+  `));
+  const divider = layout.elements.find(element => element.kind === 'rect');
+  assert.equal(divider?.fillColor, '#0D9488');
+  assert.ok(Math.abs((divider?.wIn ?? 0) * 96 - 400) < 0.01);
+  assert.ok(Math.abs((divider?.hIn ?? 0) * 96 - 2) < 0.01);
+  const table = layout.elements.find(element => element.kind === 'table');
+  assert.deepEqual(table?.rows[0]?.[0]?.paragraphs.map(paragraph => paragraph.runs.map(run => run.text).join('')), ['First', 'Second']);
+});
+
+test('reports unsupported painted rich text runs instead of dropping their backgrounds', browserTest, async () => {
+  await assert.rejects(extractSlideLayoutFromHtml(slide(
+    '<p>Before <span style="background:#0f294a;color:white">Important</span> after</p>',
+  )), /unsupported painted text descendant/i);
+});
+
 test('rejects unsupported elements, active attributes, and unknown declarative elements', browserTest, async () => {
   for (const [content, expected] of [
     ['<script>document.querySelector("main").remove()</script>', /unsupported.*script/i],
