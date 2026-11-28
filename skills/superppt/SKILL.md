@@ -5,7 +5,7 @@ description: Use when users want to make a high-detail presentation from a topic
 
 # SuperPPT
 
-将内容做成高细节、图片优先的整套 PPTX。默认只在三个决定处等待：
+将内容做成整套 PPTX，可选专业风格生成原生可编辑页面，或选生图风格生成图片型页面。默认只在三个决定处等待：
 内容方案与选款（风格 → 档位 → 配色，同时授权样页）→ 样页回看（同时授权整套）→ 完整 PPTX 回看与交付。
 风格只能单选。详细输入见 [CLI 与机器工作](references/依赖说明.md)。
 
@@ -21,10 +21,10 @@ review model and page number, then displays its block. A style choice calls
 style ID and the local remote-assets index. A submitted comment already includes
 the current revision and decision identity; validate them and call `revise-plan`
 with the complete comment. A variant answer includes the current identity, exact
-variant and one-call authorization. Validate them, call `chatStyleVariants` with
+variant and its sample authorization. Validate them, call `chatStyleVariants` with
 the exact selected variant key and display its full prompt, reference purpose,
 output and budget disclosure. Then call `select-style-and-generate-sample` with
-`callBudget: 1` in the same response without another confirmation. "内容无须修改"
+`callBudget: 0` for HTML styles or `callBudget: 1` for image styles in the same response without another confirmation. "内容无须修改"
 advances to style choice without revising the plan. Text replies remain available
 when an image is unavailable.
 
@@ -64,26 +64,29 @@ output and budget before invoking the current decide.
 - kind: done：直接展示返回的语义文件名 PPTX 链接。
 
 规划时一次写完整 Brief、Outline、逐页 SlideSpec 和可用真实风格候选。
-默认读取 `assets/styles/catalog.json` 并原样写入当前目录的全部 11 种内置风格（商务风格、立体、玻璃、水墨、经典手绘、教材图解、创意拼贴、电影科技、奢华摄影、建筑蓝图、叙事幻想），不由 Agent 缩成推荐短名单；用户明确要求的自定义 `plan.styles` 是权威输入，不用内置目录静默覆盖。当前目录每种风格均提供 1／2／3 档和偏冷／基准中线／偏暖，共 99 个组合、99 张精确预览和 11 张代表图；具体可用项以 `catalog.json` 为准。商务正文强调文字层级、留白和小型语义图标，仅有输入数据时才使用图表或 KPI，不编造数字，正文不用流光；模板不带内部 SuperPPT 广告样例文案。
-新发布 plan-review 的 details.selectionPath 指向任务内 HTML；历史任务没有已发布选择页时会省略该字段并使用纯对话与原生图片回退。HTML 第一轮完整展示全部风格图，进入某个风格后，第二轮一次展示它的档位与配色组合。HTML 从图床加载公开风格图片，不调用 CLI 或生成服务；点击只形成可复制的自然语言回复。HTML 不可用时，先按 details.planPath、可用时的 details.reviewModelPath，以及 details.samplePromptsPath 展示与页面相同的整体方案、完整逐页内容、当前上下文、确切已选 prompt、参考图用途、输出位置和 1 次调用预算；历史任务没有 reviewModelPath 时直接从 planPath、samplePromptsPath 和当前 details 恢复这些内容，不要求不存在的文件。再读取 details.previewBase 下的 remote-assets.json，以 showcase.path 或 previews[].path 查 assets[逻辑路径].url，作为原生内联图片地址，索引无此条目时才使用 details.previewBase 加相对路径读取自定义本地图片。按同一顺序展示图片和文本元组。图床加载失败时明确说明网络图片不可用，组合仍可选择。没有精确预览时明确说明缺图并仍允许选择，不生成或冒充预览。这仍是同一次 plan-review，不增加逐步确认关卡。不要声称远程或移动端已经验收。
+默认读取 `assets/styles/catalog.json` 并原样写入当前目录的全部 12 种内置风格（专业风格、商务风格、立体、玻璃、水墨、经典手绘、教材图解、创意拼贴、电影科技、奢华摄影、建筑蓝图、叙事幻想），不由 Agent 缩成推荐短名单；用户明确要求的自定义 `plan.styles` 是权威输入，不用内置目录静默覆盖。当前目录每种风格均提供 1／2／3 档和偏冷／基准中线／偏暖，共 108 个组合（其中专业风格为 HTML → 原生可编辑 PPTX，0 次外部生图调用，其余 11 种生图风格共 99 个组合、99 张精确预览和 11 张代表图）；具体可用项以 `catalog.json` 为准。选择专业风格时按 [专业风格与 HTML 生成规范](references/专业风格与HTML生成规范.md) 生成 HTML 并转为原生可编辑 PPTX。商务正文强调文字层级、留白和小型语义图标，仅有输入数据时才使用图表或 KPI，不编造数字，正文不用流光；模板不带内部 SuperPPT 广告样例文案。
+新发布 plan-review 的 details.selectionPath 指向任务内 HTML；历史任务没有已发布选择页时会省略该字段并使用纯对话与原生图片回退。HTML 第一轮完整展示全部风格图，进入某个风格后，第二轮一次展示它的档位与配色组合。HTML 从图床加载公开风格图片，不调用 CLI 或生成服务；点击只形成可复制的自然语言回复。HTML 不可用时，先按 details.planPath、可用时的 details.reviewModelPath，以及 details.samplePromptsPath 展示与页面相同的整体方案、完整逐页内容、当前上下文、确切已选 prompt、参考图用途、输出位置和所选风格的生成预算；历史任务没有 reviewModelPath 时直接从 planPath、samplePromptsPath 和当前 details 恢复这些内容，不要求不存在的文件。再读取 details.previewBase 下的 remote-assets.json，以 showcase.path 或 previews[].path 查 assets[逻辑路径].url，作为原生内联图片地址，索引无此条目时才使用 details.previewBase 加相对路径读取自定义本地图片。按同一顺序展示图片和文本元组。图床加载失败时明确说明网络图片不可用，组合仍可选择。没有精确预览时明确说明缺图并仍允许选择，不生成或冒充预览。这仍是同一次 plan-review，不增加逐步确认关卡。不要声称远程或移动端已经验收。
 保留源内容结构、来源覆盖和精确 requiredText（包含独立标题及全部可见文字，不删减、不限制行数）。relationships 只描述内容含义与关系；实际背景、承载图形和构图由生图模型根据内容决定。
 
 规划 work 的 request.planningContextPath 保存当前有效问答。开始或恢复规划时先读源材料、该上下文和 previous（若存在），不要重复询问已保存的事实或偏好。每次收到用户回答，立即校验并原子写回 planningContextPath；用户一次回答多个事项时全部吸收，再判断下一个缺口。answers 的 kind 只用 fact 或 preference，key 不重复；assumptions 单独保存，不能混成已确认事实。
 
 完整材料且目标明确时直接出完整方案，不发起无关问卷。只有缺失信息会显著改变叙事、内容取舍、页数或交付范围时才追问；一次只问当前影响最高的一个问题，不能把受众与目标合并成一个标为“关键一点”的问题或其他单项。只有主题时，先单独询问受众，给 2–3 个选项，将推荐项放在前面并说明理由；下一轮仅在目标仍未知时再问目标。缺少事实来源时也只问该项事实，不夹带偏好题。低影响且可逆的偏好采用合理默认值，并在方案中公开列为假设。缺少必须准确的数字、结论或承诺时必须追问，不能编造；“你决定”只授权采用推荐偏好，不授权补造事实。不强制比较多套方案；只有存在两种以上实质不同的叙事方向时才给两三个组织方案。未获授权时不重构、删减或改写用户已批准的结构和完整文案。
 
-只使用 PlanBundleSchema 已定义的字段。汇报时长等额外约束写入 brief.constraints 和 planning context，不发明 Brief.duration 等字段。不分别确认大纲、逐页说明和风格。用户选择并确认风格、档位与配色即授权 1 次样页生图；在同一 plan-review 内披露确切样页 prompt、参考图用途、输出位置和 1 次调用预算后直接提交生成，不另行发起生图授权询问。
+只使用 PlanBundleSchema 已定义的字段。汇报时长等额外约束写入 brief.constraints 和 planning context，不发明 Brief.duration 等字段。不分别确认大纲、逐页说明和风格。用户确认风格、档位与配色即授权生成样页；在同一 plan-review 内披露确切样页 prompt、参考图用途、输出位置和所选风格的预算后直接提交生成，不另行发起生图授权询问。
 
-## 生图与检查
+## 生成与检查
 
-在 plan-review 展示完整方案、选中组合的样页内容 prompt、参考图用途、1 次调用预算和输出位置；选择页仅加载公开参考图，不发送生图请求，用户把文本元组交给 Agent 后由现有决定动作直接提交样页生成，不再索要授权。内容 prompt 从 details.samplePromptsPath 按 styleId/level/paletteId 取出，不把所有组合的长 prompt 展开到对话。
-接收带版本的页面或对话回复时，逐项核对回复自带的方案版本和决定编号与当前 details.contentRevision、当前 decision.id 相同；不匹配就展示当前方案并要求重新确认，禁止把旧回复静默改写成新 decisionId。当前回复已经包含确切三元组，且完整 prompt、参考图用途和 generation 输出位置已在同一 plan-review 披露时，这份回复即生成授权，核对通过后直接用同一个 decisionId 和 callBudget:1 提交，不重复索要确认。纯对话里没有写出 UUID 的“确认”，只有在紧接当前方案、确切已选组合／prompt、用途、输出和预算 1 的明确生成询问时，才承接当前已披露的 decision.id 提交；上下文不明确时重新展示当前方案。例如页面回复为“方案版本：<当前 UUID>；决定编号：<当前 UUID>；选择玻璃，3 档，偏冷（glass/3/cool）”。
+在 plan-review 展示完整方案、选中组合的样页内容 prompt、参考图用途、生成预算和输出位置；选择页仅加载公开参考图，不发送生图请求，用户把文本元组交给 Agent 后由现有决定动作直接提交样页生成，不再索要授权。内容 prompt 从 details.samplePromptsPath 按 styleId/level/paletteId 取出，不把所有组合的长 prompt 展开到对话。
+接收带版本的页面或对话回复时，逐项核对回复自带的方案版本和决定编号与当前 details.contentRevision、当前 decision.id 相同；不匹配就展示当前方案并要求重新确认，禁止把旧回复静默改写成新 decisionId。当前回复已经包含确切三元组，且完整 prompt、参考图用途和 generation 输出位置已在同一 plan-review 披露时，这份回复即生成授权，核对通过后直接用同一个 decisionId 和所选风格的 callBudget 提交（专业风格 0，生图风格 1），不重复索要确认。纯对话里没有写出 UUID 的“确认”，只有在紧接当前方案、确切已选组合／prompt、用途、输出和预算的明确生成询问时，才承接当前已披露的 decision.id 提交；上下文不明确时重新展示当前方案。例如页面回复为“方案版本：<当前 UUID>；决定编号：<当前 UUID>；选择玻璃，3 档，偏冷（glass/3/cool）”。
 在 sample-review 展示实际样页、整套 prompt、参考图用途、整套页数、复用页数、新生成页数与新增调用预算、输出位置；确认样页即授权整套并直接提交 approve-sample-and-generate-deck，不再另设授权轮。按 details.callBudget 披露和提交新增预算，不把整套页数当调用数。
-用户确认无须修改的样页直接进入正式 PPT 的原对应页，不重画、不换图；只生成未缓存页。三页正常路径共调用三次：样页一次，剩余两页两次。内容、风格、档位、配色或用途改变时重新规划，按新批次缓存状态执行；用户要求重画某页时走 regenerate-page。未通过内容检查的样页不能替用户批准。
+用户确认无须修改的样页直接进入正式 PPT 的原对应页，只生成未缓存页。三页生图流程共三次生图，专业风格流程为零次生图。内容、风格、档位、配色或用途改变时重新规划，按新批次缓存状态执行；用户要求重画某页时走 regenerate-page。未通过内容检查的样页不能替用户批准。
 两处同时披露 details.submissionNote 与参考图用途说明 details.referenceDirection（如有）；实际出站文本以 review model 和 beginRequest 返回值为准。用途取已有 brief 的 purpose、audience，不新增分析或确认步骤。
 
-每个 generate-batch work 整体交给 ai-image-to-ppt 一次，沿用其 SerialStickyRouter 和当前可调用宿主能力。整套 deck job 每页成功并通过文件校验后，立即在对话发送 `readPageProgress` 的 `previewMarkdown` 和页码，再继续生成下一页。标明尚未通过整套 QA，不另加确认，不等待整批结束。
-按 [批次工作说明](references/依赖说明.md#批次执行) 执行：串行、成功页复用、每次请求前累计预算、正常路径只回传一个聚合结果。
+整套 deck job 每页通过文件检查后，立即在对话发送 `readPageProgress` 的 `previewMarkdown` 和页码，再继续生成下一页。标明尚未通过整套 QA。
+
+当 `job.styleLock.recipe.engine === 'html'` 时，由 Agent 按锁定的提示词编写每页 HTML，调用 [专业风格批次接口](references/专业风格与HTML生成规范.md#批次执行)。样页、整套和单页重生成均使用该接口，生成后回看 PPTX 对象预览。这个分支的外部生图调用数为 0。
+
+生图风格的每个 generate-batch work 整体交给 ai-image-to-ppt 一次，沿用其 SerialStickyRouter 和当前可调用宿主能力。按 [批次工作说明](references/依赖说明.md#批次执行) 执行：串行、成功页复用、每次请求前累计预算、正常路径只回传一个聚合结果。
 使用 job.styleLock.recipe 中锁定的 id、level、paletteId、promptTemplate、逐页确切 prompt 和批准样页；样页到整套沿用同一快照，不重新挑配色或重写档位。只替换每页内容关系与完整文案，不再叠加前中后景、微装饰或预设构图，不追加依赖默认风格。宿主原图 raw 与严格 16:9 master 都保留。
 实际提交宿主或 API 时，先调用 prepareGenerationReferences 校验并准备图片；样页使用已披露的精确子风格图，整套使用批准样页，保持同一批次内的参考图不变。原样发送 beginRequest 返回的完整 prompt：它在原内容后附加真实用途和参考图用途说明，让模型自行决定适当表达。该说明不是画面文案；不改内容规划、正文、风格、档位或配色，不增加预筛查或模型调用，也不承诺通过安全过滤。拒绝仍按既有失败流程处理。
 将准备好的图片真实传入宿主参考图参数。API 候选先查已安装依赖的 capabilities.json 中的 referenceImages.apiProviders，支持时用 gen_slide.py 的重复 --reference-image 参数逐张传入。API 模型和请求参数由该依赖管理，宿主工具采用其当前声明的参数。不支持参考图的候选标记 unavailable 后沿既定路由继续；没有能保留参考图的通道则停止。成功结果 referencesUsed 必须记录实际已传图片的 SHA-256。

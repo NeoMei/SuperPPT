@@ -14,6 +14,8 @@ const catalog = JSON.parse(await readFile(catalogPath, "utf8"));
 const provenance = JSON.parse(await readFile(join(assetRoot, "provenance.json"), "utf8"));
 const paletteIds = ["cool", "mid", "warm"];
 const slots = ["{{PALETTE}}", "{{CONTENT_RELATIONSHIPS}}", "{{SLIDE_COPY}}"];
+const htmlStyleIds = ["professional"];
+const htmlStyleNames = ["专业风格"];
 const businessStyleIds = ["business"];
 const businessStyleNames = ["商务风格"];
 // These arrays belong exclusively to the original accepted source and its manifest.
@@ -80,8 +82,8 @@ function extractAcceptedRecipe(sourcePrompt, styleId) {
 }
 assert.equal(catalog.catalogVersion, 2);
 assert.equal(catalog.selectionMode, "single");
-assert.deepEqual(catalog.styles.map((style) => style.id), [...businessStyleIds, ...acceptedStyleIds]);
-assert.deepEqual(catalog.styles.map((style) => style.name), [...businessStyleNames, ...acceptedStyleNames]);
+assert.deepEqual(catalog.styles.map((style) => style.id), [...htmlStyleIds, ...businessStyleIds, ...acceptedStyleIds]);
+assert.deepEqual(catalog.styles.map((style) => style.name), [...htmlStyleNames, ...businessStyleNames, ...acceptedStyleNames]);
 assert.equal(new Set(catalog.styles.map((style) => style.id)).size, catalog.styles.length, "Style ids must be unique");
 const previews = [];
 const showcases = [];
@@ -123,6 +125,12 @@ for (const style of catalog.styles) {
   }
   assert.deepEqual(style.tiers.map(tier => tier.level), [1, 2, 3], style.id + ": complete tiers");
   assert.deepEqual(style.palettes.map(palette => palette.id), paletteIds, style.id + ": complete palettes");
+  if (htmlStyleIds.includes(style.id)) {
+    assert.equal(style.engine, "html", style.id + ": html engine required");
+    assert.equal(style.previews.length, 0, style.id + ": html style uses live SVG previews, no bundled raster previews");
+    assert.equal(style.showcase, undefined, style.id + ": html style has no raster showcase");
+    continue;
+  }
   assert.equal(style.previews.length, 9, style.id + ": nine exact previews required");
   assert.ok(style.showcase, style.id + ": missing showcase");
   assert.ok(style.tiers.some((tier) => tier.level === style.showcase.level), style.id + ": showcase tier unavailable");
@@ -138,7 +146,7 @@ for (const style of catalog.styles) {
     assert.equal(style.showcase.paletteId, "mid", style.id + ": business showcase palette");
   }
 }
-assert.equal(catalog.styles.reduce((sum, style) => sum + style.tiers.length * style.palettes.length, 0), 99, "Expected 99 selectable combinations");
+assert.equal(catalog.styles.reduce((sum, style) => sum + style.tiers.length * style.palettes.length, 0), 108, "Expected 108 selectable combinations");
 assert.equal(previews.length, 99, "Expected 99 previews");
 assert.equal(showcases.length, 11, "Expected 11 showcases");
 assert.ok(["business-layout-v1", "business-layout-v2"].includes(provenance.businessSource.id), "Unknown business source id");

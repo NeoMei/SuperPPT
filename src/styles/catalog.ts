@@ -49,7 +49,7 @@ export function selectStyleVariant(rawStyle: unknown, rawSelection: unknown): Re
   const palette = style.palettes.find(p => p.id === selection.paletteId);
   if (!tier) throw new Error('Unavailable creativity tier');
   if (!palette) throw new Error('Unavailable style palette');
-  return { id: style.id, name: style.name, ...selection,
+  return { id: style.id, name: style.name, ...(style.engine ? { engine: style.engine } : {}), ...selection,
     promptTemplate: tier.promptTemplate.replace('{{PALETTE}}', () => palette.prompt) };
 }
 

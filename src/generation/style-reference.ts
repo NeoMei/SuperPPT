@@ -26,6 +26,7 @@ export async function selectedCatalogReference(style: StyleRecipe, selection: Va
 }
 export function generationReferences(job: BatchJob): GenerationReference[] {
   const lock = job.styleLock;
+  if (lock.recipe.engine === 'html') return [];
   const anchor: GenerationReference[] = lock.referencePolicy === 'required'
     ? lock.approvedSample ? [{ ...lock.approvedSample, role: 'art-direction' }]
       : lock.catalogReference ? [{ ...lock.catalogReference, role: 'art-direction' }] : []

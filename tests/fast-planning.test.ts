@@ -20,12 +20,12 @@ test('combined planning has one decision and preserves page content and art dire
   for (const prompt of Object.values(samplePrompts(plan))) { assert.match(prompt, /标题/); assert.doesNotMatch(prompt, /canonical JSON/); }
 });
 test('published and resumed plan replies expose one usable selector without mutating task state', async () => {
-  const { root } = await fixtureTask(), plan = await fixturePlan();
+  const { root } = await fixtureTask(), plan = await fixturePlan(3, { includeHtmlStyles: true });
   const published = await publishPlan(root, plan);
   assert.equal(published.kind, 'decision');
   if (published.kind !== 'decision') throw new Error('decision expected');
   const details = published.details as any;
-  assert.equal(details.selection.styles.length, 11);
+  assert.equal(details.selection.styles.length, 12);
   assert.equal(details.selectionPath, `planning/${(await readTask(root)).contentRevision}/style-selection.html`);
   const selectorAbsolutePath = await realpath(join(root, details.selectionPath));
   assert.ok(published.view.includes(pathToFileURL(selectorAbsolutePath).href));

@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, copyFile, readFile, lstat, unlink } from 'node:fs/promises';
+import { mkdir, copyFile, readFile, lstat, rm } from 'node:fs/promises';
 import { join, dirname, basename } from 'node:path';
 import { z } from 'zod';
 import sharp from 'sharp';
 import { createPresentation } from '../deck/pptx.js';
 import { readTask, updateTask, readTaskJson, writeTaskJson, taskPath, readArtifact, hash, missing, withTaskLock, atomicWrite, taskTransaction } from '../project/task-store.js';
 import { DeckRefSchema, type DeckRef } from '../project/task-schema.js';
-import { readBatchJob, BatchResultSchema, jobPath } from '../generation/task-batch.js';
+import { readBatchJob, BatchResultSchema, jobPath, readSavedHtmlPage } from '../generation/task-batch.js';
 import { PlanBundleSchema, type EditRequest, type WorkflowReply } from '../workflow/contracts.js';
 import { inspectLocalPptx } from './task-inspect.js';
 import { publishInitialSlideIdentities } from './task-identity.js';
@@ -14,6 +14,8 @@ import { reconcileSlideTopology } from './topology.js';
 import { SlideTopologySchema } from './schemas.js';
 import { spliceTaskSlide } from './task-splice.js';
 import { readBoundedPptxArchiveFile } from './archive.js';
+import { buildPptxFromHtmlSlides } from '../html-deck/html-to-pptx.js';
+import { verifyPptx } from '../html-deck/verify-pptx.js';
 
 const RevisionSchema = DeckRefSchema.extend({ parent: DeckRefSchema.nullable(), topology: SlideTopologySchema, editableSlideIds: z.array(z.string()) });
 const SessionSchema = z.object({ id: z.string().uuid(), revisionId: z.string().uuid(), parent: DeckRefSchema, candidatePath: z.string(), targetSlideId: z.string(), mode: z.enum(['manual', 'agent']), route: z.string(), instruction: z.string(), presentedSha256: z.string().nullable(), editableSlideIds: z.array(z.string()), reviewRequiredObjects: z.array(z.string()).default([]) });
@@ -30,31 +32,63 @@ export async function assembleTaskDeck(root: string): Promise<DeckRef> {
   const state = await readTask(root), job = await readBatchJob(root, state.activeJobId!);
   const result = BatchResultSchema.parse(await readTaskJson(root, `${jobPath(job.jobId)}/result.json`));
   if (result.outcome !== 'success') throw new Error('Cannot assemble an incomplete batch');
+  const isHtml = job.styleLock.recipe.engine === 'html';
   const id = job.jobId, relativePath = `output/deck-revisions/${id}/deck.pptx`, path = await taskPath(root, relativePath);
   const plan = PlanBundleSchema.parse(await readTaskJson(root, state.planPath!));
   await mkdir(dirname(path), { recursive: true });
-  {
-    if (job.kind === 'page-regeneration') {
-      if (!state.currentDeck) throw new Error('Current complete deck missing');
-      await copyFile(await taskPath(root, state.currentDeck.relativePath), path);
-      const parent = await readTaskRevision(root, state.currentDeck.revisionId);
-      const entry = parent.topology.entries.find(e => e.stableSlideId === job.pages[0].slideId);
-      if (!entry) throw new Error('Regeneration target is no longer present');
-      const donor = join(dirname(path), `donor-${randomUUID()}.pptx`);
-      const image = await readArtifact(root, result.pages[0].artifact!.path);
-      await createPresentation([{ id: entry.stableSlideId, bytes: await sharp(image).png().toBuffer(), contentType: 'image/png' }], donor, root);
-      await spliceTaskSlide(path, entry.slidePart, donor);
-      await unlink(donor);
-    } else {
-      const pages = await Promise.all(plan.outline.slides.map(async slide => {
-        const image = result.pages.find(p => p.slideId === slide.id)?.artifact;
-        if (!image) throw new Error('Missing completed page');
-        return { id: slide.id, bytes: await sharp(await readArtifact(root, image.path)).resize(1920, 1080).png().toBuffer(), contentType: 'image/png' as const };
-      }));
-      const staged = join(dirname(path), `assembled-${randomUUID()}.pptx`);
-      await createPresentation(pages, staged, root);
+  if (job.kind === 'page-regeneration') {
+    if (!state.currentDeck) throw new Error('Current complete deck missing');
+    const parent = await readTaskRevision(root, state.currentDeck.revisionId);
+    const entry = parent.topology.entries.find(e => e.stableSlideId === job.pages[0].slideId);
+    if (!entry) throw new Error('Regeneration target is no longer present');
+    const donor = join(dirname(path), `donor-${randomUUID()}.pptx`);
+    const candidate = join(dirname(path), `candidate-${randomUUID()}.pptx`);
+    try {
+      const master = await readArtifact(root, state.currentDeck.relativePath, 256 * 1024 * 1024);
+      if (hash(master) !== state.currentDeck.sha256) throw new Error('Current PPTX changed');
+      await atomicWrite(candidate, master);
+      const artifact = result.pages[0]!.artifact!;
+      if (isHtml) {
+        const { pptx } = await readSavedHtmlPage(root, entry.stableSlideId, artifact);
+        await atomicWrite(donor, pptx);
+        await spliceTaskSlide(candidate, entry.slidePart, donor, { professionalHtml: true });
+      } else {
+        const image = await readArtifact(root, artifact.path);
+        await createPresentation([{ id: entry.stableSlideId, bytes: await sharp(image).png().toBuffer(), contentType: 'image/png' }], donor, root);
+        await spliceTaskSlide(candidate, entry.slidePart, donor);
+      }
+      await atomicWrite(path, await readFile(candidate));
+    } finally {
+      await rm(donor, { force: true });
+      await rm(candidate, { force: true });
+    }
+  } else {
+    const staged = join(dirname(path), `assembled-${randomUUID()}.pptx`);
+    try {
+      if (isHtml) {
+        const htmlSlides = [];
+        for (const slide of plan.outline.slides) {
+          const artifact = result.pages.find(page => page.slideId === slide.id)?.artifact;
+          if (!artifact) throw new Error('Missing completed HTML page');
+          const { html } = await readSavedHtmlPage(root, slide.id, artifact);
+          htmlSlides.push({ id: slide.id, html });
+        }
+        await buildPptxFromHtmlSlides(htmlSlides, staged, { trustedRoot: root });
+        const report = await verifyPptx(staged);
+        if (report.errors.length || report.slideCount !== htmlSlides.length) {
+          throw new Error(`HTML deck verification failed: ${report.errors.join('; ') || 'slide count changed'}`);
+        }
+      } else {
+        const pages = await Promise.all(plan.outline.slides.map(async slide => {
+          const image = result.pages.find(p => p.slideId === slide.id)?.artifact;
+          if (!image) throw new Error('Missing completed page');
+          return { id: slide.id, bytes: await sharp(await readArtifact(root, image.path)).resize(1920, 1080).png().toBuffer(), contentType: 'image/png' as const };
+        }));
+        await createPresentation(pages, staged, root);
+      }
       await atomicWrite(path, await readFile(staged));
-      await unlink(staged);
+    } finally {
+      await rm(staged, { force: true });
     }
   }
   let topology;
@@ -62,7 +96,11 @@ export async function assembleTaskDeck(root: string): Promise<DeckRef> {
     const old = await readTaskRevision(root, state.currentDeck!.revisionId), next = reconcileSlideTopology(old.topology, await inspectLocalPptx(path));
     if (next.conflicts.length) throw new Error(next.conflicts.join('; ')); topology = next.topology;
   } else topology = await publishInitialSlideIdentities(path, plan.outline.slides.map(p => ({ stableSlideId: p.id, position: p.order })));
-  const editableSlideIds = job.kind === 'page-regeneration' ? (await readTaskRevision(root, state.currentDeck!.revisionId)).editableSlideIds.filter(slideId => slideId !== job.pages[0].slideId) : [];
+  const editableSlideIds = job.kind === 'page-regeneration'
+    ? (isHtml
+      ? [...new Set([...(await readTaskRevision(root, state.currentDeck!.revisionId)).editableSlideIds, job.pages[0].slideId])]
+      : (await readTaskRevision(root, state.currentDeck!.revisionId)).editableSlideIds.filter(slideId => slideId !== job.pages[0].slideId))
+    : (isHtml ? plan.outline.slides.map(s => s.id) : []);
   const ref = await publishRevision(root, id, state.currentDeck, topology, editableSlideIds);
   if (job.kind === 'page-regeneration') {
     const sessionPath = `editing/${id}.json`;

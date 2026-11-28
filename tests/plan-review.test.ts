@@ -117,7 +117,7 @@ test('review reply authorizes only a valid complete variant and binds its revisi
 
 test('published review details and compact fallback share the current decision identity and planning context', async () => {
   const { root } = await fixtureTask();
-  const plan = await fixturePlan();
+  const plan = await fixturePlan(3, { includeHtmlStyles: true });
   plan.context = {
     schemaVersion: 1,
     narrativeSummary: '从问题到试点决策',
@@ -143,13 +143,14 @@ test('published review details and compact fallback share the current decision i
   });
   assert.match(reply.view, /完整方案/);
   assert.match(reply.view, /图片可能需要联网加载/);
-  assert.match(reply.view, /回复确认选款元组即授权 1 次样页生图/);
+  assert.match(reply.view, /回复确认选款元组即授权生成样页/);
+  assert.match(reply.view, /专业风格使用 HTML，生图预算为 0 次；生图风格预算为 1 次/);
   assert.match(reply.view, /不得截断| 文字：/);
 });
 
 test('published review HTML keeps complete ordered content and safely labels every local note field', async () => {
   const { root } = await fixtureTask();
-  const plan = await fixturePlan();
+  const plan = await fixturePlan(3, { includeHtmlStyles: true });
   const ordered = [...plan.outline.slides].sort((a, b) => a.order - b.order);
   const longCopy = `不得截断的完整长文案 ${'内容'.repeat(180)}`;
   ordered[0]!.title = '首页 <img id="forged-title">';
@@ -190,13 +191,13 @@ test('published review HTML keeps complete ordered content and safely labels eve
   assert.ok(rendered.indexOf('<h1>效率测试</h1>') < rendered.indexOf('id="review-title"'));
   assert.ok(rendered.indexOf('id="review-title"') < rendered.indexOf('id="styles-view"'));
   assert.ok(rendered.indexOf('id="styles-view"') < rendered.indexOf('id="confirmation-title"'));
-  assert.match(rendered, /新增生图预算：1 次/);
+  assert.match(rendered, /新增生图预算：<span id="selected-call-budget">按所选组合<\/span>/);
   assert.match(rendered, /输出位置：generation/);
   assert.match(rendered, /复制后发送给 Agent 才会执行/);
   assert.ok(rendered.indexOf('首页 &lt;img') < rendered.indexOf('第二页 &lt;/textarea'));
   assert.equal((rendered.match(/<textarea[^>]+data-review-note/g) ?? []).length, 4);
-  assert.equal((rendered.match(/<button[^>]+data-action="choose"/g) ?? []).length, 99);
-  assert.equal((rendered.match(/data-variant-key=/g) ?? []).length, 99);
+  assert.equal((rendered.match(/<button[^>]+data-action="choose"/g) ?? []).length, 108);
+  assert.equal((rendered.match(/data-variant-key=/g) ?? []).length, 108);
   assert.equal((rendered.match(/缺少该组合的精确预览 · 仍可选择/g) ?? []).length, 0);
   assert.doesNotMatch(rendered, /<img id="forged-title">/);
   assert.doesNotMatch(rendered, /<script id="forged-(?:note|copy)">/);
@@ -264,7 +265,7 @@ class FakeDocument {
 
 function reviewDom(variantKeys: string[]) {
   const document = new FakeDocument();
-  for (const id of ['styles-view', 'choice', 'copy-confirm', 'copy-revision', 'action-status', 'manual-reply', 'selected-prompt', 'selected-prompt-text']) {
+  for (const id of ['styles-view', 'choice', 'copy-confirm', 'copy-revision', 'action-status', 'manual-reply', 'selected-prompt', 'selected-prompt-text', 'selected-call-budget']) {
     document.ids.set(id, new FakeElement(id.startsWith('copy-') ? 'BUTTON' : id === 'manual-reply' ? 'TEXTAREA' : 'DIV'));
   }
   document.ids.get('manual-reply')!.hidden = true;
@@ -296,7 +297,7 @@ function reviewDom(variantKeys: string[]) {
 
 test('generated review script gates mutually exclusive replies and exposes the complete reply after clipboard failure', async () => {
   const { root } = await fixtureTask();
-  const plan = await fixturePlan();
+  const plan = await fixturePlan(3, { includeHtmlStyles: true });
   const reply = await publishPlan(root, plan);
   assert.equal(reply.kind, 'decision');
   if (reply.kind !== 'decision') throw new Error('plan review expected');
@@ -307,6 +308,7 @@ test('generated review script gates mutually exclusive replies and exposes the c
   const model = await readTaskJson(root, details.reviewModelPath) as ReturnType<typeof buildReviewModel>;
   const keys = Object.keys(model.variants);
   const { document, note, variants } = reviewDom(keys);
+  const firstKey = 'business/1/cool', secondKey = 'business/1/mid';
   const copied: string[] = [];
   const clipboardWrites: string[] = [];
   let clipboardMode: 'success' | 'fail' | 'defer' | 'defer-fail' = 'success';
@@ -332,23 +334,24 @@ test('generated review script gates mutually exclusive replies and exposes the c
   assert.equal(confirm.disabled, true);
   assert.deepEqual(copied, []);
 
-  const firstVariant = variants[0]!;
+  const firstVariant = variants[keys.indexOf(firstKey)]!;
+  const secondVariant = variants[keys.indexOf(secondKey)]!;
   firstVariant.dataset.choice = 'forged display choice';
   await document.click(firstVariant);
   assert.equal(confirm.disabled, false);
   assert.equal(revise.disabled, true);
   assert.equal(firstVariant.getAttribute('aria-pressed'), 'true');
-  assert.equal(variants[1]!.getAttribute('aria-pressed'), 'false');
+  assert.equal(secondVariant.getAttribute('aria-pressed'), 'false');
   await document.click(revise);
   assert.deepEqual(copied, []);
-  assert.equal(document.getElementById('choice')!.textContent, model.variants[keys[0]!]!.choice);
-  assert.equal(document.getElementById('selected-prompt-text')!.textContent, model.variants[keys[0]!]!.prompt);
+  assert.equal(document.getElementById('choice')!.textContent, model.variants[firstKey]!.choice);
+  assert.equal(document.getElementById('selected-prompt-text')!.textContent, model.variants[firstKey]!.prompt);
+  assert.equal(document.getElementById('selected-call-budget')!.textContent, '1 次');
 
-  const secondVariant = variants[1]!;
   await document.click(secondVariant);
   assert.equal(firstVariant.getAttribute('aria-pressed'), 'false');
   assert.equal(secondVariant.getAttribute('aria-pressed'), 'true');
-  assert.equal(document.getElementById('selected-prompt-text')!.textContent, model.variants[keys[1]!]!.prompt);
+  assert.equal(document.getElementById('selected-prompt-text')!.textContent, model.variants[secondKey]!.prompt);
   const otherStyle = new FakeElement('BUTTON');
   otherStyle.dataset.action = 'open-style';
   otherStyle.dataset.styleId = 'glass';
@@ -356,10 +359,12 @@ test('generated review script gates mutually exclusive replies and exposes the c
   assert.equal(confirm.disabled, true, 'opening a different style cannot approve the previous selection');
   assert.equal(secondVariant.getAttribute('aria-pressed'), 'false');
   assert.equal(document.getElementById('selected-prompt')!.hidden, true);
+  assert.equal(document.getElementById('selected-call-budget')!.textContent, '按所选组合');
 
-  for (let index = 0; index < keys.length; index++) {
+  for (const [index, key] of keys.entries()) {
     await document.click(variants[index]!);
-    assert.equal(document.getElementById('selected-prompt-text')!.textContent, model.variants[keys[index]!]!.prompt, keys[index]);
+    assert.equal(document.getElementById('selected-prompt-text')!.textContent, model.variants[key]!.prompt, key);
+    assert.equal(document.getElementById('selected-call-budget')!.textContent, key.startsWith('professional/') ? '0 次' : '1 次', key);
   }
   await document.click(secondVariant);
 
@@ -371,7 +376,7 @@ test('generated review script gates mutually exclusive replies and exposes the c
   assert.deepEqual(copied, []);
   await document.click(revise);
   assert.equal(copied.length, 1);
-  assert.equal(copied[0], reviewReply(model, keys[1]!, [{ label: note.dataset.noteLabel!, text: note.value }]));
+  assert.equal(copied[0], reviewReply(model, secondKey, [{ label: note.dataset.noteLabel!, text: note.value }]));
   assert.doesNotMatch(copied[0]!, /确认当前内容方案并生成样页|授权新增生图调用/);
 
   note.value = '';
@@ -393,7 +398,7 @@ test('generated review script gates mutually exclusive replies and exposes the c
   (finishFailedClipboard as () => void)();
   await failedCopy;
   const manual = document.getElementById('manual-reply')!;
-  const expected = reviewReply(model, keys[1]!, []);
+  const expected = reviewReply(model, secondKey, []);
   assert.equal(manual.hidden, false);
   assert.equal(manual.value, expected);
   assert.equal(manual.selected, true);
@@ -417,7 +422,7 @@ test('generated review script gates mutually exclusive replies and exposes the c
   await note.dispatch('input');
   clipboardMode = 'defer';
   resolveClipboard = undefined;
-  const frozenReply = reviewReply(model, keys[1]!, []);
+  const frozenReply = reviewReply(model, secondKey, []);
   const writesBefore = clipboardWrites.length;
   const pendingCopy = document.click(confirm);
   await Promise.resolve();
@@ -430,7 +435,7 @@ test('generated review script gates mutually exclusive replies and exposes the c
   await document.click(confirm);
   await document.click(revise);
   assert.equal(clipboardWrites.length, writesBefore + 1);
-  assert.equal(document.getElementById('choice')!.textContent, model.variants[keys[1]!]!.choice);
+  assert.equal(document.getElementById('choice')!.textContent, model.variants[secondKey]!.choice);
   const finishClipboard = resolveClipboard;
   assert.ok(finishClipboard);
   (finishClipboard as () => void)();

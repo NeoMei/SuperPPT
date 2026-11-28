@@ -68,6 +68,7 @@ export function installReviewInteractions(model: ReviewModel): void {
   const manualReply = document.getElementById('manual-reply') as HTMLTextAreaElement;
   const promptSection = document.getElementById('selected-prompt')!;
   const promptText = document.getElementById('selected-prompt-text')!;
+  const budget = document.getElementById('selected-call-budget');
   const variantButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-action="choose"]')];
   let selectedKey: string | null = null;
   let copyPending = false;
@@ -144,6 +145,7 @@ export function installReviewInteractions(model: ReviewModel): void {
       choice.textContent = '尚未选择组合';
       promptSection.hidden = true;
       promptText.textContent = '';
+      if (budget) budget.textContent = '按所选组合';
       invalidateCopy();
       status.textContent = '已切换风格，请选择该风格的档位与配色。';
       refresh();
@@ -157,6 +159,7 @@ export function installReviewInteractions(model: ReviewModel): void {
     invalidateCopy();
     choice.textContent = model.variants[key]!.choice;
     promptText.textContent = model.variants[key]!.prompt;
+    if (budget) budget.textContent = `${model.variants[key]!.callBudget ?? model.callBudget} 次`;
     promptSection.hidden = false;
     status.textContent = '已选中，卡片已高亮；请核对完整提示并点击复制确认回复。' + (model.variants[key]!.catalogReference ? '所选子风格图将作为画风参考，只参考材质、光影与配色，不复制文字或布局。' : '') + '选择本身不会生成图片。';
     refresh();

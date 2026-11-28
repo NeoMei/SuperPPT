@@ -5,6 +5,7 @@ import { attemptClipboardCopy, installReviewInteractions, renderReviewContent } 
 export { attemptClipboardCopy } from '../planning/review-view.js';
 export type { ClipboardCopyApi } from '../planning/review-view.js';
 import { reviewReply, type ReviewModel } from '../planning/review-model.js';
+import { HTML_DECK_THEMES, type HtmlPaletteId } from '../html-deck/schemas.js';
 import { contentHierarchyDirection } from './prompt-compiler.js';
 import type { StyleSelection } from './selection.js';
 import { loadRemoteStyleAssets } from './remote-assets.js';
@@ -50,6 +51,17 @@ async function embedAsset(assetsRoot: string, path: string | null): Promise<stri
   }
 }
 
+function htmlEnginePreviewSvg(level: 1 | 2 | 3, paletteId: string, label: string): string {
+  const key: HtmlPaletteId = paletteId === 'cool' || paletteId === 'warm' ? paletteId : 'mid';
+  const t = HTML_DECK_THEMES[key];
+  const body = level === 1
+    ? `<path fill="${t.surface}" stroke="${t.border}" d="M18 45h128v84H18zm136 0h148v84H154z"/><path stroke="${t.navy}" stroke-width="6" d="M28 61h86m50 0h128"/><path stroke="${t.accentBorder}" stroke-width="5" d="M28 79h96m-96 13h82m-82 13h72m64-26h128m-128 13h128m-128 13h128"/>`
+    : level === 2
+      ? `<path fill="${t.surface}" stroke="${t.border}" d="M18 45h90v84H18zm97 0h90v84h-90z"/><rect x="212" y="45" width="90" height="84" rx="6" fill="${t.navy}"/><path stroke="${t.accent}" stroke-width="6" d="M28 61h62m35 0h62"/><path stroke="${t.gold}" stroke-width="6" d="M222 61h62"/><path stroke="${t.accentBorder}" stroke-width="4" d="M28 85h56m-56 13h48m49-13h56m-56 13h47m50-13h56m-56 13h47"/>`
+      : `<circle cx="72" cy="86" r="27" fill="none" stroke="${t.navy}" stroke-width="10"/><circle cx="72" cy="86" r="27" fill="none" stroke="${t.accent}" stroke-width="10" stroke-dasharray="105 170"/><rect x="138" y="46" width="164" height="84" rx="6" fill="${t.surface}" stroke="${t.border}"/><path stroke-width="10" stroke="${t.accent}" d="M150 65h126"/><path stroke-width="10" stroke="${t.navy}" d="M150 86h97"/><path stroke-width="10" stroke="${t.gold}" d="M150 107h68"/>`;
+  return `<svg viewBox="0 0 320 180" role="img" aria-label="${html(label)}" style="display:block;width:100%;height:100%;background:${t.bg}"><path stroke="${t.accent}" stroke-width="4" d="M0 2h84"/><path stroke="${t.navy}" stroke-width="7" d="M18 27h142"/>${body}<rect x="18" y="141" width="284" height="18" rx="4" fill="${t.navy}"/><path stroke="${t.surface}" stroke-width="4" d="M29 150h166"/></svg>`;
+}
+
 function imageMarkup(source: string | null, alt: string, missing: string): string {
   return source
     ? `<img src="${html(source)}" alt="${html(alt)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.hidden=true;this.nextElementSibling.hidden=false"><span class="missing-image" hidden role="img" aria-label="图片加载失败"><span>图片加载失败</span><small>请检查网络或稍后重试；组合仍可选择</small></span>`
@@ -72,28 +84,41 @@ export async function writeStyleSelectionView(root: string, relativePath: string
 
   const cards = view.selection.styles.map((style, index) => {
     const source = style.card.imagePath ? embedded.get(style.card.imagePath) ?? null : null;
-    const imageLabel = !source
-      ? style.card.imagePath ? '参考图路径缺失' : '没有代表展示图'
-      : style.card.imageKind === 'showcase' ? '代表展示图' : '组合参考图';
+    const isHtml = style.engine === 'html';
+    const imageLabel = isHtml && !source
+      ? 'HTML 原生可编辑 · 0 次生图'
+      : !source
+        ? style.card.imagePath ? '参考图路径缺失' : '没有代表展示图'
+        : style.card.imageKind === 'showcase' ? '代表展示图' : '组合参考图';
+    const media = isHtml && !source
+      ? htmlEnginePreviewSvg(3, 'mid', `${style.name} HTML 原生可编辑示例`)
+      : imageMarkup(source, `${style.name} ${imageLabel}`, '此风格没有可嵌入的代表展示图');
     return `<article class="style-card">
       <button type="button" class="style-button" data-action="open-style" data-style-id="${html(style.id)}" aria-controls="style-${html(style.id)}">
-        <span class="media">${imageMarkup(source, `${style.name} ${imageLabel}`, '此风格没有可嵌入的代表展示图')}</span>
+        <span class="media">${media}</span>
         <span class="card-copy"><small>${String(index + 1).padStart(2, '0')} · ${html(imageLabel)}</small><strong>${html(style.name)}</strong><span>${style.groups.reduce((count, group) => count + group.variants.length, 0)} 个可选组合</span></span>
       </button>
     </article>`;
   }).join('\n');
 
   const panels = view.selection.styles.map(style => {
+    const isHtml = style.engine === 'html';
     const groups = style.groups.map(group => `<section class="level-group" aria-labelledby="style-${html(style.id)}-level-${group.level}">
       <header id="style-${html(style.id)}-level-${group.level}"><span>${group.level} 档</span><small>${group.variants.length} 种配色</small></header>
       <div class="variant-grid">${group.variants.map(variant => {
         const source = variant.previewPath ? embedded.get(variant.previewPath) ?? null : null;
-        const missing = variant.previewStatus === 'missing' || !source;
+        const missing = !isHtml && (variant.previewStatus === 'missing' || !source);
         const choice = `选择${variant.styleName}，${variant.level} 档，${variant.paletteName}`;
         const key = `${variant.styleId}/${variant.level}/${variant.paletteId}`;
+        const media = isHtml && !source
+          ? htmlEnginePreviewSvg(variant.level, variant.paletteId, `${choice} HTML 预览`)
+          : imageMarkup(source, `${choice}的精确预览`, missing ? '缺少该组合的精确预览；组合仍可选择' : '');
+        const badge = isHtml && !source
+          ? '<small>HTML → 原生可编辑 PPTX（0 次生图调用）</small>'
+          : missing ? '<small>缺少该组合的精确预览 · 仍可选择</small>' : '<small>精确组合预览</small>';
         return `<button type="button" class="variant-button${missing ? ' is-missing' : ''}" data-action="choose" aria-pressed="false" data-selectable="true" data-variant-key="${html(key)}" data-choice="${html(choice)}">
-          <span class="media">${imageMarkup(source, `${choice}的精确预览`, missing ? '缺少该组合的精确预览；组合仍可选择' : '')}</span>
-          <span class="variant-copy"><strong>${html(variant.paletteName)}</strong><code>${html(variant.styleId)}/${variant.level}/${html(variant.paletteId)}</code>${missing ? '<small>缺少该组合的精确预览 · 仍可选择</small>' : '<small>精确组合预览</small>'}</span>
+          <span class="media">${media}</span>
+          <span class="variant-copy"><strong>${html(variant.paletteName)}</strong><code>${html(variant.styleId)}/${variant.level}/${html(variant.paletteId)}</code>${badge}</span>
         </button>`;
       }).join('')}</div>
     </section>`).join('');
@@ -130,13 +155,13 @@ export async function writeStyleSelectionView(root: string, relativePath: string
 .fallback-choices{margin:20px 0;padding:14px 18px;border:1px solid var(--line);border-radius:12px;color:var(--muted)}.fallback-choices summary{color:var(--accent);cursor:pointer}.fallback-choices li{margin:8px 0;overflow-wrap:anywhere}.section-heading{margin:56px 0 22px}.section-heading h2{font-size:clamp(28px,4vw,48px);line-height:1.1;margin:.2rem 0 .8rem}.section-heading>p:last-child,.empty{color:var(--muted)}.review-content,.review-confirmation{overflow-wrap:anywhere}.review-content{display:grid;gap:22px}.context-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}.context-grid>section,.review-references,.review-confirmation{padding:20px;background:#0d1721;border:1px solid var(--line);border-radius:16px}.context-grid h3,.review-references h3{margin-top:0}.context-grid dl div,.review-references dl div{display:grid;grid-template-columns:minmax(90px,.35fr) 1fr;gap:12px;padding:8px 0;border-top:1px solid var(--line)}dt{color:var(--accent)}dd{margin:0}.review-slides{display:grid;gap:18px}.review-slide{padding:22px;background:var(--panel);border:1px solid var(--line);border-radius:18px}.review-slide.is-sample{border-color:#5a788f}.review-slide>header{display:grid;grid-template-columns:auto 1fr auto;gap:16px;align-items:start}.review-slide h3{font-size:24px;margin:0}.review-slide header p{color:var(--muted);margin:.35rem 0}.slide-number{color:var(--accent);font:700 22px/1 ui-monospace,monospace}.sample-badge{padding:5px 9px;border-radius:999px;background:#23445a;color:#bff8ff}.review-slide details,.selected-prompt details{margin:14px 0;border:1px solid var(--line);border-radius:10px;padding:10px 13px}.review-slide summary,.selected-prompt summary{cursor:pointer;color:var(--accent)}.full-copy{white-space:pre-wrap}.note-field{display:grid;gap:7px;margin-top:16px}.note-field span{font-weight:700}.note-field textarea,.review-actions textarea{width:100%;resize:vertical;border:1px solid #3b536a;border-radius:9px;background:#071018;color:var(--text);padding:10px;font:inherit}.overall-note{padding:18px;border:1px solid var(--line);border-radius:14px;background:#0d1721}.visual-heading{margin-bottom:20px}.review-confirmation{margin:56px 0 24px}.selected-prompt pre{max-height:28rem;overflow:auto;white-space:pre-wrap;word-break:break-word;color:#d8eff3}.review-actions{position:sticky;left:auto;bottom:0;transform:none;width:min(1120px,calc(100% - 32px));display:grid;grid-template-columns:minmax(220px,1fr) auto auto;align-items:center;margin:0 auto 20px}.review-actions p{margin:0;color:var(--muted)}.review-actions textarea{grid-column:1/-1;max-height:9rem}.choice-bar button:disabled{cursor:not-allowed;opacity:.45}
 @media(max-width:900px){.context-grid{grid-template-columns:1fr}.review-actions{position:static;grid-template-columns:1fr}.review-actions textarea{grid-column:auto}}
 </style></head><body><main>
-<header class="hero"><div><p class="eyebrow">${view.review ? '方案确认' : '第一轮 · 选择风格'}</p><h1>${html(view.title)}</h1><p>${view.review ? '核对内容、再选择视觉组合，最后复制回复发给 Agent。' : '先浏览全部风格，再进入单个风格查看其真实档位与配色组合。'}</p></div><div class="meta"><span><strong>用途</strong> ${html(view.purpose)}</span><span><strong>受众</strong> ${html(view.audience)}</span>${view.review ? `<span><strong>总页数</strong> ${view.review.slides.length} 页</span>` : ''}</div><div class="notice">${imageNotice}${view.review ? '页面选择和意见是未提交草稿，刷新不保证保留。复制后发送给 Agent 才会执行。' : '把选款回复交给 Agent 后，披露确切样页 prompt、1 次调用预算和输出位置并直接生成样页。'}</div></header>
+<header class="hero"><div><p class="eyebrow">${view.review ? '方案确认' : '第一轮 · 选择风格'}</p><h1>${html(view.title)}</h1><p>${view.review ? '核对内容、再选择视觉组合，最后复制回复发给 Agent。' : '先浏览全部风格，再进入单个风格查看其真实档位与配色组合。'}</p></div><div class="meta"><span><strong>用途</strong> ${html(view.purpose)}</span><span><strong>受众</strong> ${html(view.audience)}</span>${view.review ? `<span><strong>总页数</strong> ${view.review.slides.length} 页</span>` : ''}</div><div class="notice">${imageNotice}${view.review ? '页面选择和意见是未提交草稿，刷新不保证保留。复制后发送给 Agent 才会执行。' : '把选款回复交给 Agent 后，披露确切样页 prompt、生成预算和输出位置并直接生成样页。'}</div></header>
 ${reviewContent}
 ${view.review ? `<div class="section-heading visual-heading"><p class="eyebrow">视觉方向</p><h2>风格 → 档位 → 配色</h2><p>先选风格，再在该风格中选择一个现有组合。</p></div>` : ''}
 <details class="fallback-choices"><summary>页面无法点击？查看文字选项并回复</summary><p>请将所需组合直接发回对话，即授权生成样页；页面点击本身不发送任何请求。</p><ul>${fallback}</ul></details>
 <section id="styles-view" aria-label="全部风格"><div class="style-grid">${cards}</div></section>
 ${panels}
-${view.review ? `<section class="review-confirmation" aria-labelledby="confirmation-title"><div class="section-heading"><p class="eyebrow">生成边界</p><h2 id="confirmation-title">样页生成确认</h2><p>代表页：${html(view.review.slides.find(slide => slide.isSample)?.title ?? '未标记')}；新增生图预算：${view.review.callBudget} 次；输出位置：${html(view.review.output)}。</p><p>方案版本：${html(view.review.revision)}；决定编号：${html(view.review.decisionId)}。</p><p>复制确认回复发送给 Agent 后即直接生成样页，无需再次授权。</p></div><section class="selected-prompt" id="selected-prompt" hidden><h3>已选组合的完整样页 prompt</h3><details open><summary>展开完整 prompt</summary><pre id="selected-prompt-text"></pre></details></section></section>` : ''}
+${view.review ? `<section class="review-confirmation" aria-labelledby="confirmation-title"><div class="section-heading"><p class="eyebrow">生成边界</p><h2 id="confirmation-title">样页生成确认</h2><p>代表页：${html(view.review.slides.find(slide => slide.isSample)?.title ?? '未标记')}；新增生图预算：<span id="selected-call-budget">按所选组合</span>；输出位置：${html(view.review.output)}。</p><p>方案版本：${html(view.review.revision)}；决定编号：${html(view.review.decisionId)}。</p><p>复制确认回复发送给 Agent 后即直接生成样页，无需再次授权。</p></div><section class="selected-prompt" id="selected-prompt" hidden><h3>已选组合的完整样页 prompt</h3><details open><summary>展开完整 prompt</summary><pre id="selected-prompt-text"></pre></details></section></section>` : ''}
 </main>${view.review ? `<aside class="choice-bar review-actions" aria-live="polite"><output id="choice">尚未选择组合</output><p id="action-status">选择组合或填写修改意见。</p><button type="button" id="copy-revision" disabled>复制修改回复</button><button type="button" id="copy-confirm" disabled>复制确认回复</button><textarea id="manual-reply" hidden readonly aria-label="手动复制的完整回复"></textarea></aside>` : `<aside class="choice-bar" aria-live="polite"><output id="choice"><code>尚未选择组合</code></output><button type="button" id="copy-choice" disabled>复制回复</button></aside>`}
 <script>
 ${attemptClipboardCopy.toString()}

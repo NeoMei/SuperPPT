@@ -10,8 +10,9 @@ import { builtInStyleAssetsRoot, loadBuiltInStyleCatalog, loadStyleCatalog, sele
 import { loadRemoteStyleAssets } from '../src/styles/remote-assets.js';
 import { compileSlidePrompt } from '../src/styles/prompt-compiler.js';
 
+const htmlIds = ['professional'];
 const businessIds = ['business'];
-const expectedIds = ['business', 'tactile', 'glass', 'ink', 'hand-drawn', 'textbook', 'collage', 'cinematic-tech', 'luxury-photo', 'blueprint', 'fantasy'];
+const expectedIds = ['professional', 'business', 'tactile', 'glass', 'ink', 'hand-drawn', 'textbook', 'collage', 'cinematic-tech', 'luxury-photo', 'blueprint', 'fantasy'];
 const acceptedSourceFixture = join(process.cwd(), 'tests/fixtures/accepted-style-source');
 const legacyRecipeHashes = {
   "tactile": "f35ef03c47a590b52087797d52e33c4d0fa63a204a9904ad849e941830d4efd7",
@@ -34,10 +35,14 @@ function hash(value: unknown) {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
 
-test('bundled catalog exposes the accepted eleven styles in order while preserving the original definitions', async () => {
+test('bundled catalog exposes the accepted twelve styles in order while preserving the original definitions', async () => {
   const catalog = await loadBuiltInStyleCatalog();
   assert.deepEqual(catalog.styles.map(style => style.id), expectedIds);
-  for (const style of catalog.styles.slice(1, 4)) {
+  assert.equal(catalog.styles[0]?.id, 'professional');
+  assert.equal(catalog.styles[0]?.name, '专业风格');
+  assert.equal(catalog.styles[0]?.engine, 'html');
+  assert.equal(catalog.styles[1]?.id, 'business');
+  for (const style of catalog.styles.slice(2, 5)) {
     assert.equal(hash({ tiers: style.tiers, palettes: style.palettes }), legacyRecipeHashes[style.id as keyof typeof legacyRecipeHashes]);
   }
 });
@@ -45,9 +50,9 @@ test('bundled catalog exposes the accepted eleven styles in order while preservi
 test('skill documentation states the shipped catalog counts', async () => {
   const skill = await readFile('skills/superppt/SKILL.md', 'utf8');
   const dependencies = await readFile('skills/superppt/references/依赖说明.md', 'utf8');
-  assert.match(skill, /全部 11 种内置风格/);
+  assert.match(skill, /全部 12 种内置风格/);
   assert.match(skill, /99 个组合、99 张精确预览和 11 张代表图/);
-  assert.match(dependencies, /全部 11 个条目/);
+  assert.match(dependencies, /全部 12 个条目/);
 });
 
 test('all built-in styles compile every accepted tier and palette without fixture copy', async () => {
@@ -55,7 +60,9 @@ test('all built-in styles compile every accepted tier and palette without fixtur
   for (const style of catalog.styles) {
     assert.deepEqual(style.tiers.map(t => t.level), [1, 2, 3]);
     assert.deepEqual(style.palettes.map(p => p.id), ['cool', 'mid', 'warm']);
-    assert.equal(style.previews.length, 9);
+    if (!htmlIds.includes(style.id)) {
+      assert.equal(style.previews.length, 9);
+    }
     for (const level of [1, 2, 3]) for (const paletteId of ['cool', 'mid', 'warm']) {
       const selected = selectStyleVariant(style, { level, paletteId });
       const text = compileSlidePrompt({ spec: unrelatedSpec, style: selected }).text;
@@ -64,7 +71,9 @@ test('all built-in styles compile every accepted tier and palette without fixtur
       assert.ok(text.includes('本页核心信息（仅作为语义指导，不新增画面文字）：' + unrelatedSpec.coreMessage));
       assert.match(text, /内容优先与视觉层级（必须遵守）/);
       assert.doesNotMatch(text, /SuperPPT|10 大精选模板|让内容，自带设计感|用途说明|广告展示页|五组亮点|{{|}}/);
-      assert.ok(style.previews.some(p => p.level === level && p.paletteId === paletteId));
+      if (!htmlIds.includes(style.id)) {
+        assert.ok(style.previews.some(p => p.level === level && p.paletteId === paletteId));
+      }
     }
     assert.throws(() => selectStyleVariant(style, { level: 1, paletteId: 'unknown' }), /palette/);
   }
@@ -72,7 +81,7 @@ test('all built-in styles compile every accepted tier and palette without fixtur
 
 test('accepted recipes compile unrelated copy without leaking showcase advertising fixtures', async () => {
   const catalog = await loadBuiltInStyleCatalog();
-  const newStyles = catalog.styles.slice(4);
+  const newStyles = catalog.styles.slice(5);
   assert.equal(newStyles.length, 7);
   for (const recipe of newStyles) {
     const style = selectStyleVariant(recipe, { level: 3, paletteId: 'mid' });
@@ -174,10 +183,10 @@ test('accepted-source normalization rejects prompt drift from a portable accepte
 
 test('business style exposes nine variants and uses the level-three midpoint showcase', async () => {
   const catalog = await loadBuiltInStyleCatalog();
-  assert.deepEqual(catalog.styles.slice(0, 1).map(style => [style.id, style.name]), [['business', '商务风格']]);
+  assert.deepEqual(catalog.styles.slice(0, 2).map(style => [style.id, style.name]), [['professional', '专业风格'], ['business', '商务风格']]);
   assert.equal(catalog.styles.flatMap(style => style.previews).length, 99);
   assert.equal(catalog.styles.filter(style => style.showcase).length, 11);
-  for (const style of catalog.styles.slice(0, 1)) {
+  for (const style of catalog.styles.slice(1, 2)) {
     assert.deepEqual(style.tiers.map(tier => tier.level), [1, 2, 3]);
     assert.deepEqual(style.palettes.map(palette => palette.id), ['cool', 'mid', 'warm']);
     assert.equal(style.previews.length, 9);

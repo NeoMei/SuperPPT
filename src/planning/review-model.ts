@@ -22,7 +22,7 @@ export type ReviewModel = {
     sourceRefs: string[];
     isSample: boolean;
   }>;
-  variants: Record<string, { choice: string; prompt: string; catalogReference?: z.infer<typeof CatalogReferenceSchema> }>;
+  variants: Record<string, { choice: string; prompt: string; engine?: 'image' | 'html'; callBudget?: 0 | 1; catalogReference?: z.infer<typeof CatalogReferenceSchema> }>;
   references: Array<{ path: string; role: string }>;
   callBudget: 1;
   output: string;
@@ -37,11 +37,13 @@ export function buildReviewModel(plan: PlanBundle, revision: string, decisionId:
     style.palettes.map(palette => {
       const selected = selectStyleVariant(style, { level, paletteId: palette.id });
       const key = `${style.id}/${level}/${palette.id}`;
+      const isHtml = selected.engine === 'html';
       return [
         key,
         {
           choice: `选择${style.name}，${level} 档，${palette.name}（${key}）`,
-          prompt: `${compileSlidePrompt({ spec: representative, style: selected }).text}\n\n${note}` + (catalogReferences[key] || plan.references.some(r => r.role === 'art-direction') ? '\n\n' + referenceDirection : ''),
+          prompt: `${compileSlidePrompt({ spec: representative, style: selected }).text}\n\n${note}` + (!isHtml && (catalogReferences[key] || plan.references.some(r => r.role === 'art-direction')) ? '\n\n' + referenceDirection : ''),
+          ...(isHtml ? { engine: 'html' as const, callBudget: 0 as const } : {}),
           ...(catalogReferences[key] ? { catalogReference: catalogReferences[key] } : {}),
         },
       ];
