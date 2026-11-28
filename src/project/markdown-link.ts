@@ -32,8 +32,8 @@ export function markdownFileLink(label: string, filePath: string, vaultRoot?: st
 }
 
 export async function markdownFileImage(label: string, filePath: string): Promise<string> {
-  const target = vaultLinkTarget(filePath, await findObsidianVault(dirname(filePath)));
-  return target ? `![[${target}|${label}]]` : `![${label}](<${filePath}>)`;
+  const vaultRoot = await findObsidianVault(dirname(filePath));
+  return `!${markdownFileLink(label, filePath, vaultRoot)}`;
 }
 
 export const markdownNamedFileLink = (filePath: string): string => (
