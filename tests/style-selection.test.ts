@@ -36,11 +36,11 @@ test('selection exposes nine complete variants per built-in style', async () => 
   const module = await import('../src/styles/selection.js').catch(() => ({} as Record<string, unknown>));
   assert.equal(typeof module.styleSelection, 'function');
   const selection = (module.styleSelection as (styles: StyleRecipe[]) => any)((await loadBuiltInStyleCatalog()).styles);
-  assert.equal(selection.styles.length, 11);
+  assert.equal(selection.styles.length, 12);
   const variants = selection.styles.flatMap((style: any) => style.groups.flatMap((group: any) => group.variants));
-  assert.equal(variants.length, 99);
+  assert.equal(variants.length, 108);
   assert.deepEqual(
-    variants.filter((variant: any) => variant.previewStatus === 'missing').map((variant: any) => `${variant.styleId}/${variant.level}/${variant.paletteId}`),
+    variants.filter((variant: any) => variant.engine !== 'html' && variant.previewStatus === 'missing').map((variant: any) => `${variant.styleId}/${variant.level}/${variant.paletteId}`),
     [],
   );
   for (const style of selection.styles) {
@@ -90,7 +90,7 @@ test('selection HTML references remote legacy and local business images, escapes
     assert.match(html, /选择创意拼贴，3 档，基准中线/);
     assert.doesNotMatch(html, /缺少该组合的精确预览/);
     assert.match(html, /data-selectable="true"/);
-    assert.equal((html.match(/data-variant-key=/g) ?? []).length, 99);
+    assert.equal((html.match(/data-variant-key=/g) ?? []).length, 108);
     assert.match(html, /从图床加载公开的风格图片/);
     assert.match(html, /请手动复制上方回复/);
   } finally {

@@ -5,16 +5,18 @@ import { tmpdir } from 'node:os';
 import sharp from 'sharp';
 import { initializeTask, updateTask, writeTaskJson, hash } from '../../src/project/task-store.js';
 import { resolveTaskDependencies } from '../../src/dependencies/task-dependencies.js';
+import type { StyleRecipe } from '../../src/styles/schemas.js';
 import { PlanBundleSchema } from '../../src/workflow/contracts.js';
 
-export async function fixturePlan(n = 3) {
-  const catalog = JSON.parse(await readFile(join(process.cwd(), 'skills/superppt/assets/styles/catalog.json'), 'utf8'));
+export async function fixturePlan(n = 3, { includeHtmlStyles = false } = {}) {
+  const catalog = JSON.parse(await readFile(join(process.cwd(), 'skills/superppt/assets/styles/catalog.json'), 'utf8')) as { styles: StyleRecipe[] };
+  const styles = includeHtmlStyles ? catalog.styles : catalog.styles.filter(style => style.engine !== 'html');
   const ids = Array.from({ length: n }, () => randomUUID());
   return PlanBundleSchema.parse({
     brief: { schemaVersion: 1, title: '效率测试', purpose: '解释任务', audience: '用户', language: 'zh-CN', targetSlides: n, mustCover: ['测试'], constraints: [] },
     outline: { schemaVersion: 1, slides: ids.map((id, order) => ({ id, order, title: `第${order + 1}页`, role: 'content', purpose: '解释', sourceRefs: ['source/original.md'] })) },
     slides: ids.map((slideId, order) => ({ schemaVersion: 1, slideId, title: `第${order + 1}页`, role: 'content', coreMessage: '清晰', requiredText: ['标题'], relationships: ['上下关系'], forbidden: ['水印'], sourceRefs: ['source/original.md'] })),
-    styles: catalog.styles, representativeSlideId: ids[0],
+    styles, representativeSlideId: ids[0],
   });
 }
 export async function fixtureTask() {

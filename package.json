@@ -1,7 +1,7 @@
 {
   "name": "superppt",
   "version": "0.3.10",
-  "description": "Create image-first PPTX decks with three decisions, batch generation and selected-page edits.",
+  "description": "Create native editable or image-based PPTX decks with three decisions and selected-page edits.",
   "author": {
     "name": "NeoMei",
     "url": "https://github.com/NeoMei"

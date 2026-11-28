@@ -38,8 +38,8 @@ export const planDetails = (plan: PlanBundle, revision: string, publishedSelecti
   submissionNote: submissionNote(plan.brief), referenceDirection,
   selectionOrder: ['styleId', 'level', 'paletteId'],
   previewBase: builtInStyleAssetsRoot(),
-  styles: plan.styles.map(({id,name,tiers,palettes,previews}) => ({
-    id, name, tiers: tiers.map(({level}) => ({level})),
+  styles: plan.styles.map(({id,name,engine,tiers,palettes,previews}) => ({
+    id, name, engine: engine ?? 'image', tiers: tiers.map(({level}) => ({level})),
     palettes: palettes.map(({id,name}) => ({id,name})), previews,
   })),
   selection: styleSelection(plan.styles),
@@ -53,7 +53,7 @@ export function renderPlanReview(plan: PlanBundle, selectionAbsolutePath?: strin
     ...plan.outline.slides.map(s => { const detail = plan.slides.find(p => p.slideId === s.id)!; return `${s.order + 1}. ${s.title}：${detail.coreMessage}\n   内容关系：${detail.relationships.join('；')}\n   文字：${detail.requiredText.join('；')}`; }),
     `风格单选：${plan.styles.map(s => s.name).join(' / ')}`,
     selectionAbsolutePath ? `两轮选款页：${markdownFileLink('打开本地 HTML', selectionAbsolutePath, vaultRoot)}` : '',
-    '图片可能需要联网加载。选款顺序：风格 → 档位 → 配色；回复确认选款元组即授权 1 次样页生图；在现有 plan-review 边界披露确切样页 prompt、预算 1 和输出位置后直接提交样页任务，不另行索要授权。',
+    '图片可能需要联网加载。选款顺序：风格 → 档位 → 配色；回复确认选款元组即授权生成样页。专业风格使用 HTML，生图预算为 0 次；生图风格预算为 1 次。在现有 plan-review 边界披露确切样页 prompt、预算和输出位置后直接提交样页任务，不另行索要授权。',
   ].join('\n');
 }
 

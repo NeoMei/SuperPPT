@@ -1,7 +1,7 @@
 {
   "name": "superppt",
   "version": "0.3.10",
-  "description": "Create high-detail image-first PPTX decks and revise selected pages as editable slides.",
+  "description": "Create PPTX decks with native editable or image-based styles.",
   "author": { "name": "NeoMei", "url": "https://github.com/NeoMei" },
   "homepage": "https://github.com/NeoMei/SuperPPT#readme",
   "repository": "https://github.com/NeoMei/SuperPPT",
@@ -10,8 +10,8 @@
   "skills": "./skills/",
   "interface": {
     "displayName": "SuperPPT",
-    "shortDescription": "Create polished image-first decks with editable page revisions.",
-    "longDescription": "Turn a description, pasted text, or Markdown into a confirmed high-detail deck, then revise selected pages through editable reconstruction or targeted regeneration.",
+    "shortDescription": "Create editable HTML-based or image-based PPTX decks.",
+    "longDescription": "Turn a description, pasted text, or Markdown into a PowerPoint deck. Choose Professional for editable text, shapes, tables, and charts generated from HTML, or choose an image-based style. Revise individual slides after reviewing the deck.",
     "developerName": "NeoMei",
     "category": "Productivity",
     "capabilities": ["Write"],

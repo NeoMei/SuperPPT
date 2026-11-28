@@ -2,6 +2,7 @@ import { extractElementRange, scanOoxmlRanges, type OoxmlElementRange } from "./
 const P="http://schemas.openxmlformats.org/presentationml/2006/main";
 const R="http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const A="http://schemas.openxmlformats.org/drawingml/2006/main";
+const C="http://schemas.openxmlformats.org/drawingml/2006/chart";
 const REL="http://schemas.openxmlformats.org/package/2006/relationships";
 const XML_NAMESPACE="http://www.w3.org/XML/1998/namespace";
 function xmlAttribute(element: OoxmlElementRange, namespaceUri: string, localName: string): string | null {
@@ -35,27 +36,33 @@ function namespaceDeclarations(opening: string): Map<string, NamespaceDeclaratio
   return declarations;
 }
 
-export function transplantedShapeTree(
+function transplantedElement(
   donorXml: string,
-  relationshipIds: Map<string, string>,
+  donorElements: OoxmlElementRange[],
+  range: OoxmlElementRange,
+  imageIds: ReadonlyMap<string, string>,
+  chartIds?: ReadonlyMap<string, string>,
 ): string {
-  const range = extractElementRange(donorXml, P, "spTree");
-  const donorElements = scanOoxmlRanges(donorXml).elements;
   const descendants = donorElements.filter((element) =>
     element.start >= range.start && element.end <= range.end);
+  const byStart = new Map(donorElements.map((element) => [element.start, element] as const));
   const replacements = descendants.flatMap((element) => element.attributes.flatMap((attribute) => {
     if (attribute.namespaceUri !== R) return [];
-    // Only embedded images are copied to the destination. Other relationships
-    // would retain donor IDs and silently point to missing or unrelated parts.
-    if (attribute.localName !== "embed" || element.namespaceUri !== A || element.localName !== "blip") {
-      throw new Error(`unsupported donor shape relationship ${attribute.qualifiedName}`);
+    if (attribute.localName === "embed" && element.namespaceUri === A && element.localName === "blip") {
+      const next = imageIds.get(attribute.value);
+      if (!next) throw new Error(`donor shape tree has unauthenticated image relationship ${attribute.value}`);
+      return [{ start: attribute.valueStart - range.start, end: attribute.valueEnd - range.start, value: next }];
     }
-    const next = relationshipIds.get(attribute.value);
-    if (!next) throw new Error(`donor shape tree has unauthenticated image relationship ${attribute.value}`);
-    return [{ start: attribute.valueStart - range.start, end: attribute.valueEnd - range.start, value: next }];
+    if (chartIds && attribute.localName === "id" && element.namespaceUri === C && element.localName === "chart") {
+      const parent = element.parentStart === null ? undefined : byStart.get(element.parentStart);
+      const next = chartIds.get(attribute.value);
+      if (next && parent?.namespaceUri === A && parent.localName === "graphicData" && xmlAttribute(parent, "", "uri") === C) {
+        return [{ start: attribute.valueStart - range.start, end: attribute.valueEnd - range.start, value: next }];
+      }
+    }
+    throw new Error(`unsupported donor shape relationship ${attribute.qualifiedName}`);
   }));
   let shapeTree = replaceRanges(donorXml.slice(range.start, range.end), replacements);
-  const byStart = new Map(donorElements.map((element) => [element.start, element] as const));
   const declarationAt = (element: OoxmlElementRange, prefix: string) =>
     namespaceDeclarations(donorXml.slice(element.start, element.openEnd)).get(prefix);
   const localDeclaration = (element: OoxmlElementRange, prefix: string): NamespaceDeclaration | undefined => {
@@ -104,12 +111,45 @@ export function transplantedShapeTree(
   }
   const declarations = [...requiredDeclarations.values()].map((declaration) => declaration.raw);
   if (declarations.length > 0) {
-    const openEnd = shapeTree.indexOf(">");
-    if (openEnd < 0) throw new Error("donor shape tree opening tag is invalid");
+    const openEnd = range.openEnd - range.start - 1;
     const insertion = shapeTree[openEnd - 1] === "/" ? openEnd - 1 : openEnd;
     shapeTree = `${shapeTree.slice(0, insertion)} ${declarations.join(" ")}${shapeTree.slice(insertion)}`;
   }
   return shapeTree;
+}
+
+function slideContent(xml: string) {
+  const elements = scanOoxmlRanges(xml).elements;
+  const trees = elements.filter((element) => element.namespaceUri === P && element.localName === "spTree");
+  if (trees.length !== 1) throw new Error("expected exactly one spTree element");
+  return { elements, tree: trees[0] };
+}
+
+function slideBackground({ elements, tree }: ReturnType<typeof slideContent>) {
+  const backgrounds = elements.filter((element) =>
+    element.parentStart === tree.parentStart && element.namespaceUri === P && element.localName === "bg");
+  if (backgrounds.length > 1) throw new Error("expected at most one slide background");
+  return backgrounds[0];
+}
+
+export function transplantSlideContent(
+  targetXml: string,
+  donorXml: string,
+  imageIds: ReadonlyMap<string, string>,
+  chartIds?: ReadonlyMap<string, string>,
+): string {
+  const target = slideContent(targetXml);
+  const donor = slideContent(donorXml);
+  const tree = transplantedElement(donorXml, donor.elements, donor.tree, imageIds, chartIds);
+  const replacements = [{ start: target.tree.start, end: target.tree.end, value: tree }];
+  if (chartIds) {
+    const donorBackground = slideBackground(donor);
+    const targetBackground = slideBackground(target);
+    const value = donorBackground ? transplantedElement(donorXml, donor.elements, donorBackground, imageIds) : "";
+    if (targetBackground) replacements.push({ start: targetBackground.start, end: targetBackground.end, value });
+    else replacements[0].value = value + tree;
+  }
+  return replaceRanges(targetXml, replacements);
 }
 
 function stagedRelationshipElements(xml: string): OoxmlElementRange[] {
@@ -138,14 +178,14 @@ function stagedRelationshipElements(xml: string): OoxmlElementRange[] {
   return relationships;
 }
 
-export function rewriteInternalImageRelationships(
+export function rewriteInternalSlideRelationships(
   relationshipsXml: string,
-  additions: Array<{ id: string; target: string }>,
+  additions: ReadonlyArray<{ id: string; target: string; type: "image" | "chart" }>,
 ): string {
   stagedRelationshipElements(relationshipsXml);
   const root = extractElementRange(relationshipsXml, REL, "Relationships");
-  const children = additions.map(({ id, target }) =>
-    `<Relationship xmlns="${REL}" Id="${escapeAttribute(id)}" Type="${R}/image" Target="${escapeAttribute(target)}"/>`).join("");
+  const children = additions.map(({ id, target, type }) =>
+    `<Relationship xmlns="${REL}" Id="${escapeAttribute(id)}" Type="${R}/${type}" Target="${escapeAttribute(target)}"/>`).join("");
   if (root.selfClosing) {
     const opening = relationshipsXml.slice(root.start, root.openEnd);
     const paired = `${opening.replace(/\/\s*>$/, ">")}${children}</${root.qualifiedName}>`;

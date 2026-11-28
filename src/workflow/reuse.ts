@@ -1,5 +1,5 @@
 import { readTask, readTaskJson, missing, json } from '../project/task-store.js';
-import { readBatchJob, readBatchCheckpoint, validateImage, BatchResultSchema, jobPath, type BatchJob } from '../generation/task-batch.js';
+import { readBatchJob, readBatchCheckpoint, readSavedHtmlPage, validateImage, BatchResultSchema, jobPath, type BatchJob } from '../generation/task-batch.js';
 import { PlanBundleSchema, type PlanBundle } from './contracts.js';
 import { z } from 'zod';
 import { generationReferences } from '../generation/style-reference.js';
@@ -37,6 +37,10 @@ async function sourceVerified(root: string, job: BatchJob, slideId: string, ref:
       || (source.kind !== 'style-sample' && json(source.styleLock.approvedSample) !== json(job.styleLock.approvedSample))
       || source.styleLock.referencePolicy !== job.styleLock.referencePolicy
       || json(source.styleLock.catalogReference ?? null) !== json(job.styleLock.catalogReference ?? null)) return false;
+    if (source.styleLock.recipe.engine === 'html') {
+      if (json(results[0]!.html) !== json(recorded.html) || json(results[0]!.slidePptx) !== json(recorded.slidePptx)) return false;
+      await readSavedHtmlPage(root, slideId, ref);
+    }
     return generationReferences(source).every(reference => recorded.referencesUsed.includes(reference.sha256));
   } catch (e) {
     if (missing(e) || e instanceof SyntaxError || e instanceof z.ZodError) return false;

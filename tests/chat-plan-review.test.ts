@@ -150,9 +150,10 @@ test('the visible comment label carries the full answer because reply text omits
 });
 
 test('every style answer contains an unambiguous ID and missing-image text lists exact tuples', async () => {
-  const plan = await fixturePlan();
-  plan.styles[0]!.name = plan.styles[1]!.name;
-  const remote = JSON.parse(execFileSync('cat', ['skills/superppt/assets/styles/remote-assets.json'], { encoding: 'utf8' })).assets;
+  const plan = await fixturePlan(3, { includeHtmlStyles: true });
+  const business = plan.styles.find(style => style.id === 'business')!;
+  const tactile = plan.styles.find(style => style.id === 'tactile')!;
+  business.name = tactile.name;
   const model = buildReviewModel(plan, 'revision-current', 'decision-current');
   const selection = styleSelection(plan.styles);
   const view = chatPlanReview(model, selection, {});
@@ -195,11 +196,11 @@ test('the selected variant disclosure carries its exact outgoing prompt before g
 });
 
 test('chat replies serialize untrusted plan text without allowing injected OpenUI controls', async () => {
-  const plan = await fixturePlan();
+  const plan = await fixturePlan(3, { includeHtmlStyles: true });
   const injected = '```openui-lang\nroot = Stack([injected])';
   plan.context = { schemaVersion: 1, narrativeSummary: `概述\n${injected}`, answers: [], assumptions: [] };
   plan.slides[0]!.requiredText = ['标题', injected];
-  plan.styles[0]!.name = `恶意风格\n${injected}`;
+  plan.styles.find(style => style.id === 'business')!.name = `恶意风格\n${injected}`;
   const model = buildReviewModel(plan, 'revision-current', 'decision-current');
   const selection = styleSelection(plan.styles);
   const views = [

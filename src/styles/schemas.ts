@@ -1,6 +1,8 @@
 import { z } from 'zod';
 
 const Id = z.string().regex(/^[a-z0-9-]+$/);
+export const StyleEngineSchema = z.enum(['image', 'html']);
+export type StyleEngine = z.infer<typeof StyleEngineSchema>;
 export const CreativityLevelSchema = z.union([z.literal(1), z.literal(2), z.literal(3)]);
 export const VariantSelectionSchema = z.object({ level: CreativityLevelSchema, paletteId: Id }).strict();
 const AssetPath = z.string().min(1).refine(path =>
@@ -29,6 +31,7 @@ const PalettePrompt = z.string().min(1).refine(text => !text.includes('{{') && !
 
 export const StyleRecipeSchema = z.object({
   id: Id, name: z.string().min(1),
+  engine: StyleEngineSchema.optional(),
   tiers: z.array(z.object({ level: CreativityLevelSchema, promptTemplate: Template }).strict()).min(1).max(3),
   palettes: z.array(z.object({ id: Id, name: z.string().min(1), prompt: PalettePrompt }).strict()).min(1),
   previews: z.array(StyleAsset),
@@ -54,7 +57,7 @@ export const StyleCatalogSchema = z.object({
 });
 // Snapshot only the selected variant: later catalog changes cannot alter a running deck.
 export const ResolvedStyleSchema = z.object({
-  id: Id, name: z.string().min(1), level: CreativityLevelSchema, paletteId: Id,
+  id: Id, name: z.string().min(1), engine: StyleEngineSchema.optional(), level: CreativityLevelSchema, paletteId: Id,
   promptTemplate: ResolvedTemplate,
 }).strict();
 export type StyleRecipe = z.infer<typeof StyleRecipeSchema>;

@@ -46,26 +46,29 @@ export async function decideTask(root: string, raw: unknown): Promise<WorkflowRe
         if (cp.inFlightSlideId) throw new Error('Resolve the unknown request before authorizing another');
         job = { ...prior, jobId: id, createdAt, callBudget: input.callBudget, pages: prior.pages.map(p => ({ ...p, target: `${jobPath(id)}/images/${p.slideId}.png`, cached: cp.completed[p.slideId] ?? null })) };
       } else if (input.action === 'select-style-and-generate-sample') {
-        if (s.stage !== 'plan-review' || input.callBudget !== 1) throw new Error('Sample requires plan review and one call');
+        if (s.stage !== 'plan-review') throw new Error('Sample requires plan review');
         const definition = plan.styles.find(p => p.id === input.styleId);
         if (!definition) throw new Error('Select one of the disclosed styles');
         const style = selectStyleVariant(definition, { level: input.level, paletteId: input.paletteId });
+        const isHtml = style.engine === 'html';
+        if (isHtml ? (input.callBudget ?? 0) !== 0 : input.callBudget !== 1) throw new Error('The sample budget must match the selected style');
         const key = `${style.id}/${style.level}/${style.paletteId}`;
         const review = await readTaskJson(root, `planning/${s.contentRevision}/review-model.json`).catch(e => { if (!missing(e)) throw e; return null; }) as { revision?: unknown; decisionId?: unknown; variants?: Record<string, { prompt?: unknown; catalogReference?: unknown }> } | null;
         const variant = review?.variants && Object.hasOwn(review.variants, key) ? review.variants[key] : undefined;
-        const rawReference = variant?.catalogReference;
+        const rawReference = isHtml ? undefined : variant?.catalogReference;
         const catalogReference = rawReference ? CatalogReferenceSchema.parse(rawReference) : undefined;
         const snapshots = await readTaskJson(root, `planning/${s.contentRevision}/sample-prompts.json`) as Record<string, unknown>;
         const prompt = snapshots && Object.hasOwn(snapshots, key) ? snapshots[key] : undefined;
         if (typeof prompt !== 'string' || !prompt) throw new Error('Disclosed sample prompt snapshot is missing or invalid');
-        const actual = prompt + '\n\n' + submissionNote(plan.brief) + (catalogReference || plan.references.some(r => r.role === 'art-direction') ? '\n\n' + referenceDirection : '');
+        const actual = prompt + '\n\n' + submissionNote(plan.brief) + (!isHtml && (catalogReference || plan.references.some(r => r.role === 'art-direction')) ? '\n\n' + referenceDirection : '');
         if (review && (review.revision !== s.contentRevision || review.decisionId !== s.pendingDecision.id || variant?.prompt !== actual)) throw new Error('Disclosed sample prompt does not match the outgoing request; revise and review the plan again');
-        job = { jobId: id, contentRevision: s.contentRevision, kind: 'style-sample', createdAt, generationIntent: { purpose: plan.brief.purpose, audience: plan.brief.audience }, callBudget: 1, styleLock: { recipe: style, catalogReference, referencePolicy: 'required', representativeSlideId: plan.representativeSlideId, approvalState: 'provisional', approvedSample: null, references: plan.references, applyDependencyDefaultStyle: false }, pages: [{ slideId: plan.representativeSlideId, prompt, target: `${jobPath(id)}/images/${plan.representativeSlideId}.png`, cached: null }] };
+        job = { jobId: id, contentRevision: s.contentRevision, kind: 'style-sample', createdAt, generationIntent: { purpose: plan.brief.purpose, audience: plan.brief.audience }, callBudget: isHtml ? 0 : 1, styleLock: { recipe: style, ...(catalogReference ? { catalogReference } : {}), ...(!isHtml ? { referencePolicy: 'required' as const } : {}), representativeSlideId: plan.representativeSlideId, approvalState: 'provisional', approvedSample: null, references: plan.references, applyDependencyDefaultStyle: false }, pages: [{ slideId: plan.representativeSlideId, prompt, target: `${jobPath(id)}/images/${plan.representativeSlideId}.png`, cached: null }] };
       } else {
         if (input.action !== 'approve-sample-and-generate-deck' && input.action !== 'regenerate-page') throw new Error('Action unavailable');
         if (input.action === 'approve-sample-and-generate-deck' && s.stage !== 'sample-review') throw new Error('Review the sample first');
         if (input.action === 'regenerate-page' && (s.stage !== 'deck-review' || !input.instruction || s.editSessionPath)) throw new Error('Specify a page change at deck review');
         const prior = await readBatchJob(root, s.activeJobId!), result = BatchResultSchema.parse(await readTaskJson(root, `${jobPath(prior.jobId)}/result.json`));
+        const isHtml = prior.styleLock.recipe.engine === 'html';
         const styleLock = TaskStyleSchema.parse({ ...prior.styleLock, approvalState: 'approved', approvedSample: prior.styleLock.approvedSample ?? result.pages[0].artifact });
         const prompts = await readTaskJson(root, `planning/${s.contentRevision}/deck-prompts.json`) as Record<string, string>;
         let pages = plan.outline.slides;
@@ -75,8 +78,8 @@ export async function decideTask(root: string, raw: unknown): Promise<WorkflowRe
           pages = pages.filter(p => p.id === entry.stableSlideId);
           if (!pages.length) throw new Error('This manually inserted page has no generation spec; use manual editing');
         }
-        if (input.callBudget === undefined) throw new Error('Approve a call budget');
-        job = { jobId: id, contentRevision: s.contentRevision, kind: input.action === 'regenerate-page' ? 'page-regeneration' : 'deck', createdAt, generationIntent: prior.generationIntent, callBudget: input.callBudget, styleLock, pages: pages.map(p => ({ slideId: p.id, prompt: prompts[p.id] + (input.instruction ? `\nRequested change: ${input.instruction}` : ''), target: `${jobPath(id)}/images/${p.id}.png`, cached: null })) };
+        if (isHtml ? (input.callBudget ?? 0) !== 0 : input.callBudget === undefined) throw new Error('The generation budget must match the selected style');
+        job = { jobId: id, contentRevision: s.contentRevision, kind: input.action === 'regenerate-page' ? 'page-regeneration' : 'deck', createdAt, generationIntent: prior.generationIntent, callBudget: isHtml ? 0 : input.callBudget!, styleLock, pages: pages.map(p => ({ slideId: p.id, prompt: prompts[p.id] + (input.instruction ? `\nRequested change: ${input.instruction}` : ''), target: `${jobPath(id)}/images/${p.id}.png`, cached: null })) };
       }
       job.createdAt = createdAt;
       job = await reuseCompletedPages(root, plan, job);
