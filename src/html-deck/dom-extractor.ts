@@ -300,7 +300,7 @@ function extractLayout() {
       throw new Error('Slide canvas must be visible');
     }
     if (container !== root) {
-      checkStackingStyle(container, cs);
+      validateLayoutStyle(container, cs);
       const bounds = container.getBoundingClientRect();
       if ((cs.overflowX !== 'visible' && (rootRect.left < bounds.left || rootRect.right > bounds.right))
         || (cs.overflowY !== 'visible' && (rootRect.top < bounds.top || rootRect.bottom > bounds.bottom))) {
@@ -337,7 +337,10 @@ function extractLayout() {
     return cs.display === 'none' || Number(cs.opacity) === 0;
   }
 
-  function checkStackingStyle(el, cs) {
+  function validateLayoutStyle(el, cs) {
+    if (cs.textDecorationLine !== 'none') {
+      throw new Error('Unsupported CSS text-decoration on <' + el.localName + '>; express the distinction in the text');
+    }
     const stackingProperties = [
       ['z-index', cs.zIndex !== 'auto'],
       ['position', cs.position === 'fixed' || cs.position === 'sticky'],
@@ -362,15 +365,15 @@ function extractLayout() {
     }
   }
 
-  function checkStackingTree(el) {
+  function validateLayoutTree(el) {
     const cs = getComputedStyle(el);
     if (isSuppressed(cs)) return;
-    checkStackingStyle(el, cs);
+    validateLayoutStyle(el, cs);
     if (el !== root && (cs.overflowX !== 'visible' || cs.overflowY !== 'visible')
       && (el.childElementCount || hasDirectText(el, cs))) {
       throw new Error('Unsupported CSS overflow on <' + el.localName + '>; keep clipping on the slide canvas');
     }
-    for (const child of contentChildren(el)) checkStackingTree(child);
+    for (const child of contentChildren(el)) validateLayoutTree(child);
   }
 
   function checkVisualStyle(el, cs) {
@@ -437,7 +440,7 @@ function extractLayout() {
     const maxColumns = 30;
     const occupiedUntil = [];
     const edges = [];
-    const rtl = css.direction === 'rtl';
+    if (css.direction !== 'ltr') throw new Error('Unsupported RTL table; use left-to-right column order');
     let columnCount = 0;
     let groupEnd = 0;
 
@@ -449,8 +452,8 @@ function extractLayout() {
       }
       const start = edges[startColumn] ??= {};
       const end = edges[endColumn] ??= {};
-      const left = rtl ? rect.right - bounds.right : bounds.left - rect.left;
-      const right = rtl ? rect.right - bounds.left : bounds.right - rect.left;
+      const left = bounds.left - rect.left;
+      const right = bounds.right - rect.left;
       if (!fallback || start.left === undefined) start.left = left;
       if (!fallback || end.right === undefined) end.right = right;
     }
@@ -758,7 +761,7 @@ function extractLayout() {
     for (const child of children) walk(child);
   }
 
-  checkStackingTree(root);
+  validateLayoutTree(root);
   walk(root);
   return {
     id: root.dataset.slideId || 'slide-1',

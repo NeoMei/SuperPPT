@@ -183,6 +183,15 @@ test('keeps a bottom-only divider as a native shape and nested table text as sep
   assert.deepEqual(table?.rows[0]?.[0]?.paragraphs.map(paragraph => paragraph.runs.map(run => run.text).join('')), ['First', 'Second']);
 });
 
+test('rejects semantic styling outside the professional HTML format', browserTest, async () => {
+  await assert.rejects(extractSlideLayoutFromHtml(slide(
+    '<p>Price <span style="text-decoration:line-through"><b>100</b></span></p>',
+  )), /unsupported.*text-decoration/i);
+  await assert.rejects(extractSlideLayoutFromHtml(slide(
+    '<div dir="rtl"><table><tr><td>A</td><td>B</td></tr></table></div>',
+  )), /unsupported.*rtl.*table/i);
+});
+
 test('reports unsupported painted rich text runs instead of dropping their backgrounds', browserTest, async () => {
   await assert.rejects(extractSlideLayoutFromHtml(slide(
     '<p>Before <span style="background:#0f294a;color:white">Important</span> after</p>',
