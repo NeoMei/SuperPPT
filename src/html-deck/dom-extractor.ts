@@ -104,8 +104,10 @@ function extractLayout() {
   function toHex(cssColor) {
     if (!cssColor || cssColor === 'transparent' || cssColor === 'rgba(0, 0, 0, 0)') return null;
     const m = /rgba?\\(\\s*(\\d+)\\s*,\\s*(\\d+)\\s*,\\s*(\\d+)(?:\\s*,\\s*([\\d.]+))?\\s*\\)/.exec(cssColor);
-    if (!m) return null;
-    if (m[4] !== undefined && parseFloat(m[4]) <= 0.01) return null;
+    if (!m) throw new Error('Unsupported CSS color ' + cssColor + '; use an sRGB color');
+    const alpha = Number(m[4] ?? 1);
+    if (alpha === 0) return null;
+    if (alpha !== 1) throw new Error('Unsupported translucent CSS color ' + cssColor + '; use a solid color');
     return '#' + [m[1], m[2], m[3]].map(v => Number(v).toString(16).padStart(2, '0')).join('').toUpperCase();
   }
 
@@ -180,13 +182,13 @@ function extractLayout() {
     let pendingSpace;
     let lineHasText = false;
 
-    function textStyle(cs) {
+    function textStyle(cs, color) {
       const weight = parseInt(cs.fontWeight, 10);
       return {
         fontSizePt: Math.max(6, pxToPt(parseFloat(cs.fontSize) || 15)),
         bold: !isNaN(weight) ? weight >= 600 : cs.fontWeight === 'bold',
         italic: cs.fontStyle === 'italic',
-        color: toHex(cs.color) || '#1E293B',
+        color,
         fontName: primaryFont(cs.fontFamily) || defaultFont,
       };
     }
@@ -212,7 +214,10 @@ function extractLayout() {
     function visit(node) {
       if (node.nodeType === Node.TEXT_NODE) {
         const cs = getComputedStyle(node.parentElement || el);
-        const style = textStyle(cs);
+        if (cs.visibility !== 'visible') return;
+        const color = toHex(cs.color);
+        if (color === null) return;
+        const style = textStyle(cs, color);
         const mode = whitespaceMode(cs);
         const text = node.data.replace(/\\r\\n?/g, '\\n');
         if (mode === 'preserve' || mode === 'break-spaces') {
@@ -235,11 +240,13 @@ function extractLayout() {
       } else if (node.nodeType === Node.ELEMENT_NODE) {
         if (node.tagName === 'STYLE' || node.dataset.pptxIgnore === 'true') return;
         const cs = getComputedStyle(node);
-        if (cs.display === 'none' || cs.visibility !== 'visible' || Number(cs.opacity) === 0) return;
-        checkVisualStyle(node, cs);
-        if (node.tagName === 'BR') {
-          lineBreak(textStyle(cs));
-          return;
+        if (isSuppressed(cs)) return;
+        if (cs.visibility === 'visible') {
+          checkVisualStyle(node, cs);
+          if (node.tagName === 'BR') {
+            lineBreak(textStyle(cs, toHex(cs.color) || '#1E293B'));
+            return;
+          }
         }
         for (const child of node.childNodes) visit(child);
       }
@@ -284,7 +291,7 @@ function extractLayout() {
   }
   for (let container = root; container; container = container.parentElement) {
     const cs = getComputedStyle(container);
-    if (cs.visibility !== 'visible' || Number(cs.opacity) === 0 || container.dataset.pptxIgnore === 'true') {
+    if ((container === root && cs.visibility !== 'visible') || isSuppressed(cs) || container.dataset.pptxIgnore === 'true') {
       throw new Error('Slide canvas must be visible');
     }
     if (container !== root) checkStackingStyle(container, cs);
@@ -314,8 +321,8 @@ function extractLayout() {
     return [...el.children].filter(child => child.tagName !== 'STYLE' && child.dataset.pptxIgnore !== 'true');
   }
 
-  function isHidden(cs) {
-    return cs.display === 'none' || cs.visibility !== 'visible' || Number(cs.opacity) === 0;
+  function isSuppressed(cs) {
+    return cs.display === 'none' || Number(cs.opacity) === 0;
   }
 
   function checkStackingStyle(el, cs) {
@@ -345,7 +352,7 @@ function extractLayout() {
 
   function checkStackingTree(el) {
     const cs = getComputedStyle(el);
-    if (isHidden(cs)) return;
+    if (isSuppressed(cs)) return;
     checkStackingStyle(el, cs);
     for (const child of contentChildren(el)) checkStackingTree(child);
   }
@@ -465,6 +472,18 @@ function extractLayout() {
     return { rows, colWidthsIn };
   }
 
+  function tableFill(element, table) {
+    for (let layer = element; layer; layer = layer.parentElement) {
+      const style = getComputedStyle(layer);
+      if (style.visibility === 'visible') {
+        const color = toHex(style.backgroundColor);
+        if (color) return color;
+      }
+      if (layer === table) break;
+    }
+    return null;
+  }
+
   function walk(el) {
     if (el.nodeType !== Node.ELEMENT_NODE) return;
     if (el.tagName === 'STYLE' || el.dataset.pptxIgnore === 'true') return;
@@ -472,8 +491,17 @@ function extractLayout() {
     if (markers.length > 1) throw new Error('Conflicting PPTX markers on <' + el.localName + '>');
     const marker = markers[0];
     const cs = getComputedStyle(el);
-    if (isHidden(cs)) {
+    if (isSuppressed(cs)) {
       if (marker || el.querySelector(markerSelector)) throw new Error('Hidden PPTX element in <' + el.localName + '>');
+      return;
+    }
+    if (cs.visibility !== 'visible') {
+      if (marker) throw new Error('Hidden PPTX element in <' + el.localName + '>');
+      if (el.tagName === 'TABLE' && [...el.querySelectorAll('td, th')].some(cell =>
+        getComputedStyle(cell).visibility === 'visible')) {
+        throw new Error('Unsupported visible cells inside a hidden table');
+      }
+      for (const child of contentChildren(el)) walk(child);
       return;
     }
 
@@ -577,12 +605,12 @@ function extractLayout() {
       const grid = measureTableGrid(el, trs, box.rect, cs);
       const { colWidthsIn } = grid;
       const rowHeightsIn = trs.map(tr => Math.max(0.2, pxToIn(tr.getBoundingClientRect().height)));
-      const rows = grid.rows.map(({ cells, endColumn, trailingSpans }) => {
+      const rows = grid.rows.map(({ cells, endColumn, trailingSpans }, index) => {
         const row = cells.map(({ td, rowSpan }) => {
           const tcs = getComputedStyle(td);
           return {
             paragraphs: extractParagraphs(td, defaultFont),
-            fillColor: toHex(tcs.backgroundColor) || '#FFFFFF',
+            fillColor: tableFill(td, el),
             borderColor: toHex(tcs.borderBottomColor) || '#E2E8F0',
             valign: 'middle',
             ...(td.colSpan > 1 ? { colSpan: td.colSpan } : {}),
@@ -592,7 +620,7 @@ function extractLayout() {
         // The native writer expects a complete grid after applying row spans.
         for (let column = endColumn; column < colWidthsIn.length; column += 1) {
           if (trailingSpans[column - endColumn]) continue;
-          row.push({ paragraphs: [], fillColor: '#FFFFFF', borderColor: '#E2E8F0', valign: 'middle' });
+          row.push({ paragraphs: [], fillColor: tableFill(trs[index], el), borderColor: '#E2E8F0', valign: 'middle' });
         }
         return row;
       });

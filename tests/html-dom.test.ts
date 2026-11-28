@@ -132,6 +132,36 @@ test('rejects explicit z-index and CSS stacking contexts on visible slide elemen
   assert.equal(layout.elements[0]?.kind, 'text');
 });
 
+test('rejects partially transparent paint colors before they can become opaque', browserTest, async () => {
+  await assert.rejects(extractSlideLayoutFromHtml(slide(
+    '<div style="background:rgba(255,255,255,.1);color:#fff">Readable on a dark slide</div>',
+  )), /unsupported translucent CSS color/i);
+});
+
+test('inherits native table fills from row, section, and table styles', browserTest, async () => {
+  const layout = await extractSlideLayoutFromHtml(slide(`
+    <table style="width:400px;background:#eff6ff">
+      <thead style="background:#0f294a"><tr><th style="color:white">Heading</th><th style="background:#fff;color:#0f294a">Override</th></tr></thead>
+      <tbody><tr style="background:#f0fdfa"><td>One</td><td>Two</td></tr><tr><td>Three</td><td>Four</td></tr></tbody>
+    </table>
+  `));
+  const table = layout.elements.find(element => element.kind === 'table');
+  assert.deepEqual(table?.rows.map(row => row.map(cell => cell.fillColor)), [
+    ['#0F294A', '#FFFFFF'], ['#F0FDFA', '#F0FDFA'], ['#EFF6FF', '#EFF6FF'],
+  ]);
+});
+
+test('keeps explicitly visible descendants of visibility-hidden block and inline elements', browserTest, async () => {
+  const layout = await extractSlideLayoutFromHtml(slide(`
+    <div style="visibility:hidden"><p style="visibility:visible">Visible block</p><p>Hidden block</p></div>
+    <p>Start <span style="visibility:hidden">Hidden <strong style="visibility:visible">visible inline</strong></span></p>
+    <div style="display:none"><p style="visibility:visible">Display suppressed</p></div>
+  `));
+  const text = layout.elements.flatMap(element => element.kind === 'text'
+    ? element.paragraphs.map(paragraph => paragraph.runs.map(run => run.text).join('')) : []);
+  assert.deepEqual(text, ['Visible block', 'Start visible inline']);
+});
+
 test('rejects unsupported elements, active attributes, and unknown declarative elements', browserTest, async () => {
   for (const [content, expected] of [
     ['<script>document.querySelector("main").remove()</script>', /unsupported.*script/i],
