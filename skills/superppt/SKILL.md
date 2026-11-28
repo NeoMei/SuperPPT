@@ -34,6 +34,18 @@ On ordinary agents, select a style with a normal text reply, then its tier and
 palette from `details.selection`. Show the selected prompt snapshot, references,
 output and budget before invoking the current decide.
 
+## Obsidian / Claudian
+
+在 Claudian 中将任务目录建在当前 Obsidian 库内。若 plan-review 返回
+`details.obsidianVaultRoot`，把 `view` 中的库内 HTML 链接原样发出。直接在聊天中
+以内联图片展示两轮风格预览，让用户用文字回复选款，即使 HTML 在库内只能静态预览
+也能完成选择。按下方原生图片回退取图：公开 HTTPS 图用普通 Markdown 图片，库内本地
+图片用 `![[库内相对路径.png]]`。需要 HTML 的交互功能时，用系统浏览器打开原文件。
+
+样页回看直接发送 `view` 中的图片标记，每页生成后直接发送
+`readPageProgress` 返回的 `previewMarkdown`。将图片标记作为正文发出，保留完整库内
+路径，不放入代码块或改写为绝对路径。
+
 ## 操作节奏
 
 在新建任务前先判断用户是否已提供具体 PPT 主题、正文、资料或明确指定的文件。只有“做一个 PPT / 使用 SuperPPT”等泛化请求、空白输入或没有指明内容时，先用一句话引导用户提供主题、粘贴内容或指定资料；等待用户回复。此时不要假设存在需求.md 或其他文件，不搜索、扫描或读取工作区，不检查依赖或联网版本，不创建任务目录、源文件或执行 start，也不发起生成。用户提供明确主题即可进入规划；完整资料无需额外问卷。用户明确要求恢复或修改既有任务时，按其指定的任务继续，不受新任务输入引导阻断。
@@ -70,7 +82,7 @@ output and budget before invoking the current decide.
 用户确认无须修改的样页直接进入正式 PPT 的原对应页，不重画、不换图；只生成未缓存页。三页正常路径共调用三次：样页一次，剩余两页两次。内容、风格、档位、配色或用途改变时重新规划，按新批次缓存状态执行；用户要求重画某页时走 regenerate-page。未通过内容检查的样页不能替用户批准。
 两处同时披露 details.submissionNote 与参考图用途说明 details.referenceDirection（如有）；实际出站文本以 review model 和 beginRequest 返回值为准。用途取已有 brief 的 purpose、audience，不新增分析或确认步骤。
 
-每个 generate-batch work 整体交给 ai-image-to-ppt 一次，沿用其 SerialStickyRouter 和当前可调用宿主能力。 整套 deck job 每页成功并通过文件校验后，立即在对话展示该页图片与页码，再继续生成下一页；展示明确标为生成预览、尚未通过整套 QA，不另加确认，不等待整批结束。
+每个 generate-batch work 整体交给 ai-image-to-ppt 一次，沿用其 SerialStickyRouter 和当前可调用宿主能力。整套 deck job 每页成功并通过文件校验后，立即在对话发送 `readPageProgress` 的 `previewMarkdown` 和页码，再继续生成下一页。标明尚未通过整套 QA，不另加确认，不等待整批结束。
 按 [批次工作说明](references/依赖说明.md#批次执行) 执行：串行、成功页复用、每次请求前累计预算、正常路径只回传一个聚合结果。
 使用 job.styleLock.recipe 中锁定的 id、level、paletteId、promptTemplate、逐页确切 prompt 和批准样页；样页到整套沿用同一快照，不重新挑配色或重写档位。只替换每页内容关系与完整文案，不再叠加前中后景、微装饰或预设构图，不追加依赖默认风格。宿主原图 raw 与严格 16:9 master 都保留。
 实际提交宿主或 API 时，先调用 prepareGenerationReferences 校验并准备图片；样页使用已披露的精确子风格图，整套使用批准样页，保持同一批次内的参考图不变。原样发送 beginRequest 返回的完整 prompt：它在原内容后附加真实用途和参考图用途说明，让模型自行决定适当表达。该说明不是画面文案；不改内容规划、正文、风格、档位或配色，不增加预筛查或模型调用，也不承诺通过安全过滤。拒绝仍按既有失败流程处理。

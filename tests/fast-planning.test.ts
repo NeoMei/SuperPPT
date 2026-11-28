@@ -5,7 +5,7 @@ import { publishPlan, samplePrompts, selectionPath } from '../src/workflow/plann
 import { readTask, readTaskJson, updateTask, writeTaskJson } from '../src/project/task-store.js';
 import { taskReply, continueTask } from '../src/workflow/continue.js';
 import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { writeStyleSelectionView } from '../src/styles/selection-view.js';
 import { styleSelection } from '../src/styles/selection.js';
@@ -36,6 +36,19 @@ test('published and resumed plan replies expose one usable selector without muta
   assert.deepEqual(await readTask(root), before);
   assert.equal(before.activeJobId, null);
   assert.equal((await readTask(root)).pendingDecision?.id, before.pendingDecision?.id);
+});
+test('plans inside an Obsidian vault expose the selector as a vault link on publish and resume', async () => {
+  const { root } = await fixtureTask(), plan = await fixturePlan();
+  const vault = dirname(root);
+  await mkdir(join(vault, '.obsidian'));
+  const published = await publishPlan(root, plan);
+  assert.equal(published.kind, 'decision');
+  if (published.kind !== 'decision') throw new Error('decision expected');
+  const details = published.details as { selectionPath: string; obsidianVaultRoot: string };
+  assert.equal(details.obsidianVaultRoot, await realpath(vault));
+  assert.ok(published.view.includes(`[[task/${details.selectionPath}|打开本地 HTML]]`));
+  assert.doesNotMatch(published.view, /file:\/\//);
+  assert.deepEqual(await taskReply(root), published);
 });
 test('default planning work explicitly requires the complete built-in catalog', async () => {
   const { root } = await fixtureTask();
