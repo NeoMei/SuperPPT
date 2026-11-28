@@ -133,6 +133,20 @@ function makeEmbeddedIrHtmlSlide(title: string, body: string): string {
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><script type="application/vnd.superppt.slide+json">${JSON.stringify(layout)}</script></head><body></body></html>`;
 }
 
+test('exports the measured padding of each native table cell', { skip: !findChromeExecutable() }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'superppt-cell-padding-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const outPptx = join(dir, 'table.pptx');
+  const html = `<main data-pptx-slide style="width:1280px;height:720px"><table><tr>
+    <td style="padding:0 4px 2px 12px">A</td><td style="padding:8px 20px 4px 0">B</td>
+  </tr></table></main>`;
+  await buildPptxFromHtmlSlides([{ id: 'cells', html }], outPptx, { trustedRoot: dir });
+  const archive = await readBoundedPptxArchiveFile(outPptx);
+  const xml = await archive.file('ppt/slides/slide1.xml')!.async('string');
+  assert.match(xml, /<a:tcPr marL="114300" marR="38100" marT="0" marB="19050"/);
+  assert.match(xml, /<a:tcPr marL="0" marR="190500" marT="76200" marB="38100"/);
+});
+
 test('HTML-to-PPTX engine enforces exact 16:9 EMU, normalized roundRect radius, CJK font triad, soft shadow, native doughnut & zero errors', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'superppt-html-engine-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -158,7 +172,9 @@ test('HTML-to-PPTX engine enforces exact 16:9 EMU, normalized roundRect radius, 
   assert.match(slideXml, new RegExp(`fmla="val ${computeNormalizedRoundRectAdj(5.8, 4.5, 0.08)}"`));
   assert.match(slideXml, /<a:tbl\b/);
 
-  const chartXml = await zip.file('ppt/charts/chart1.xml')!.async('string');
+  const charts = zip.file(/^ppt\/charts\/chart\d+\.xml$/);
+  assert.equal(charts.length, 1);
+  const chartXml = await charts[0]!.async('string');
   assert.match(chartXml, /<c:doughnutChart>/);
   assert.match(chartXml, /<c:holeSize val="62"\/>/);
 });

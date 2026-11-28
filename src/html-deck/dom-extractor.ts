@@ -299,7 +299,14 @@ function extractLayout() {
     if ((container === root && cs.visibility !== 'visible') || isSuppressed(cs) || container.dataset.pptxIgnore === 'true') {
       throw new Error('Slide canvas must be visible');
     }
-    if (container !== root) checkStackingStyle(container, cs);
+    if (container !== root) {
+      checkStackingStyle(container, cs);
+      const bounds = container.getBoundingClientRect();
+      if ((cs.overflowX !== 'visible' && (rootRect.left < bounds.left || rootRect.right > bounds.right))
+        || (cs.overflowY !== 'visible' && (rootRect.top < bounds.top || rootRect.bottom > bounds.bottom))) {
+        throw new Error('Unsupported CSS overflow clipping the slide canvas on <' + container.localName + '>');
+      }
+    }
   }
   const bgHex = toHex(rootCs.backgroundColor) || toHex(getComputedStyle(document.body).backgroundColor) || '#F7F9FC';
   const defaultFont = primaryFont(rootCs.fontFamily);
@@ -359,6 +366,10 @@ function extractLayout() {
     const cs = getComputedStyle(el);
     if (isSuppressed(cs)) return;
     checkStackingStyle(el, cs);
+    if (el !== root && (cs.overflowX !== 'visible' || cs.overflowY !== 'visible')
+      && (el.childElementCount || hasDirectText(el, cs))) {
+      throw new Error('Unsupported CSS overflow on <' + el.localName + '>; keep clipping on the slide canvas');
+    }
     for (const child of contentChildren(el)) checkStackingTree(child);
   }
 
@@ -647,7 +658,8 @@ function extractLayout() {
             paragraphs: extractParagraphs(td, defaultFont),
             fillColor: tableFill(td, el),
             borderColor: toHex(tcs.borderBottomColor) || '#E2E8F0',
-            valign: 'middle',
+            valign: parseValign(tcs),
+            paddingPt: borderSides.map(side => pxToPt(parseFloat(tcs['padding' + side]) || 0)),
             ...(td.colSpan > 1 ? { colSpan: td.colSpan } : {}),
             ...(rowSpan > 1 ? { rowSpan } : {}),
           };

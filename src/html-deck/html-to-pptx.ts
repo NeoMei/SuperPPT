@@ -13,6 +13,15 @@ const PptxGenJS: unknown = createRequire(import.meta.url)("pptxgenjs");
 const cleanHex = (hex: string): string => (hex.startsWith('#') ? hex.slice(1) : hex).toUpperCase();
 const dataUriPng = (buf: Buffer): string => `data:image/png;base64,${buf.toString('base64')}`;
 
+type CellPadding = [number, number, number, number];
+
+function tableMargin(paddingPt: CellPadding = [4, 8, 4, 8]): CellPadding {
+  // PptxGenJS 4 selects the units for all four sides from the top margin.
+  if (paddingPt[0] >= 1) return paddingPt;
+  const [top, right, bottom, left] = paddingPt;
+  return [top / 72, right / 72, bottom / 72, left / 72];
+}
+
 function buildTextProps(paragraphs: TextParagraph[], defaultFont: string) {
   const result: Array<{ text: string; options: Record<string, unknown> }> = [];
   for (const [paragraphIndex, paragraph] of paragraphs.entries()) {
@@ -163,7 +172,7 @@ export async function buildPptxFromSlideLayouts(
               fill: cell.fillColor ? { color: cleanHex(cell.fillColor) } : undefined,
               border: { type: 'solid', pt: 0.75, color: cleanHex(cell.borderColor) },
               valign: cell.valign,
-              margin: [4, 8, 4, 8] as [number, number, number, number],
+              margin: tableMargin(cell.paddingPt),
               ...(cell.colSpan ? { colspan: cell.colSpan } : {}),
               ...(cell.rowSpan ? { rowspan: cell.rowSpan } : {}),
             },

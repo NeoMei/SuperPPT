@@ -132,6 +132,14 @@ test('rejects explicit z-index and CSS stacking contexts on visible slide elemen
   assert.equal(layout.elements[0]?.kind, 'text');
 });
 
+test('rejects nested clipping before exporting content hidden by a card', browserTest, async () => {
+  for (const overflow of ['hidden', 'clip']) {
+    const card = `<section style="position:relative;height:30px;overflow:${overflow}">
+      <p style="position:absolute;top:48px">Clipped text</p></section>`;
+    await assert.rejects(extractSlideLayoutFromHtml(slide(card)), /unsupported.*overflow.*section/i);
+  }
+});
+
 test('rejects partially transparent paint colors before they can become opaque', browserTest, async () => {
   await assert.rejects(extractSlideLayoutFromHtml(slide(
     '<div style="background:rgba(255,255,255,.1);color:#fff">Readable on a dark slide</div>',
