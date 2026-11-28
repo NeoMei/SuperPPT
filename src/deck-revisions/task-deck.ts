@@ -150,10 +150,15 @@ export async function presentTaskEdit(root: string): Promise<void> {
       if (parent.topology.entries[i].stableSlideId !== session.targetSlideId && (slide.xmlSha256 !== info.slides[i].xmlSha256 || slide.relationshipsSha256 !== info.slides[i].relationshipsSha256)) throw new Error('Agent edit changed an unrelated slide');
     }
     const beforeZip = await readBoundedPptxArchiveFile(prior.absolutePath), afterZip = await readBoundedPptxArchiveFile(info.absolutePath);
-    // Existing shared assets must stay unchanged; target replacements use new media.
-    for (const name of Object.keys(beforeZip.files).filter(n => n.startsWith('ppt/media/') && !beforeZip.files[n].dir)) {
+    // Multiple slides can share these parts. Target replacements use new parts.
+    for (const [name, part] of Object.entries(beforeZip.files)) {
+      const media = name.startsWith('ppt/media/');
+      const chartDependency = name.startsWith('ppt/charts/') || name.startsWith('ppt/embeddings/');
+      if (part.dir || (!media && !chartDependency)) continue;
       const after = await afterZip.file(name)?.async('nodebuffer');
-      if (!after || hash(after) !== hash(await beforeZip.file(name)!.async('nodebuffer'))) throw new Error('Agent edit changed existing shared media; add target-specific media instead');
+      if (after?.equals(await part.async('nodebuffer'))) continue;
+      if (media) throw new Error('Agent edit changed existing shared media; add target-specific media instead');
+      throw new Error(`Agent edit changed an existing chart dependency (${name}). Add a target-specific chart and workbook.`);
     }
   }
   await writeTaskJson(root, s.editSessionPath!, { ...session, presentedSha256: info.sha256 });

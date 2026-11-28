@@ -44,6 +44,94 @@ test('rejects a canvas that misses the exact dimensions and multiple slide roots
   await assert.rejects(extractSlideLayoutFromHtml(slide('<div data-pptx-slide>第二张</div>')), /exactly one slide/i);
 });
 
+test('measures logical table columns across colspan and rowspan with unequal widths', browserTest, async () => {
+  const layout = await extractSlideLayoutFromHtml(slide(`
+    <table style="width:480px;border-collapse:collapse">
+      <thead><tr><th colspan="3">Merged title</th></tr></thead>
+      <tbody>
+        <tr><th rowspan="0" style="width:96px">Group</th><td colspan="2">Combined</td></tr>
+        <tr><td style="width:144px">Second column</td><td style="width:240px">Third column</td></tr>
+      </tbody>
+      <tbody><tr><td colspan="2">New group</td><td>Third column</td></tr></tbody>
+    </table>
+  `, '<style>td,th{padding:0}</style>'));
+  const table = layout.elements.find(el => el.kind === 'table');
+  assert.ok(table);
+  assert.equal(table.colWidthsIn.length, 3);
+  for (const [index, width] of [1, 1.5, 2.5].entries()) {
+    assert.ok(Math.abs(table.colWidthsIn[index]! - width) < 0.001, JSON.stringify(table.colWidthsIn));
+  }
+  assert.deepEqual(table.rows.map(row => row.map(cell => [cell.colSpan ?? 1, cell.rowSpan ?? 1])), [
+    [[3, 1]],
+    [[1, 2], [2, 1]],
+    [[1, 1], [1, 1]],
+    [[2, 1], [1, 1]],
+  ]);
+});
+
+test('preserves row and column flex alignment on both text axes', browserTest, async () => {
+  const layout = await extractSlideLayoutFromHtml(slide(`
+    <div style="display:flex;justify-content:center;align-items:center">Row center</div>
+    <div style="display:flex;justify-content:flex-end;align-items:end">Row end</div>
+    <div style="display:flex;flex-direction:column;align-items:center;justify-content:center">Column center</div>
+    <div style="display:flex;flex-direction:column;align-items:end;justify-content:flex-end">Column end</div>
+    <div style="display:flex;flex-direction:row-reverse;justify-content:flex-start">Reverse row</div>
+    <div style="display:flex;flex-direction:column;direction:rtl;align-items:end">RTL column end</div>
+    <div style="text-align:right">Ordinary text</div>
+  `));
+  assert.deepEqual(layout.elements.filter(el => el.kind === 'text').map(el => [
+    el.paragraphs[0]?.runs[0]?.text, el.paragraphs[0]?.align, el.valign,
+  ]), [
+    ['Row center', 'center', 'middle'],
+    ['Row end', 'right', 'bottom'],
+    ['Column center', 'center', 'middle'],
+    ['Column end', 'right', 'bottom'],
+    ['Reverse row', 'right', 'top'],
+    ['RTL column end', 'left', 'top'],
+    ['Ordinary text', 'right', 'top'],
+  ]);
+});
+
+test('preserves CSS whitespace, explicit line breaks, and inline text styles', browserTest, async () => {
+  const layout = await extractSlideLayoutFromHtml(slide(`
+    <div style="white-space:pre-wrap;text-align:center">  First <strong> bold  line
+  still</strong>  same line<br><br>Last  line</div>
+    <pre style="text-align:right">A\t B
+ C</pre>
+    <div style="white-space:pre-line"> First   <em> emphasized </em>  text
+   Next     line </div>
+    <div style="white-space:normal"> First   <strong> bold </strong>   line </div>
+  `));
+  const texts = layout.elements.filter(el => el.kind === 'text');
+  assert.deepEqual(texts.map(el => el.paragraphs[0]?.runs.map(run => run.text).join('')), [
+    '  First  bold  line\n  still  same line\n\nLast  line',
+    'A\t B\n C',
+    'First emphasized text\nNext line',
+    'First bold line',
+  ]);
+  const [preWrap, pre, preLine] = texts;
+  assert.deepEqual(texts.map(el => el.wordWrap), [true, false, true, true]);
+  assert.ok(preWrap!.paragraphs.every(para => para.align === 'center'));
+  assert.ok(pre!.paragraphs.every(para => para.align === 'right'));
+  assert.ok(preWrap!.paragraphs[0]!.runs.some(run => run.text === ' bold  line\n  still' && run.bold));
+  assert.ok(preLine!.paragraphs[0]!.runs.some(run => run.text.trim() === 'emphasized' && run.italic));
+});
+
+test('rejects explicit z-index and CSS stacking contexts on visible slide elements', browserTest, async () => {
+  await assert.rejects(extractSlideLayoutFromHtml(slide(`
+    <h1 class="foreground">Title</h1>
+    <div style="position:absolute;inset:0;background:white">Covering card</div>
+  `, '<style>.foreground{position:absolute;z-index:2}</style>')), /unsupported CSS.*z-index.*h1/i);
+  await assert.rejects(extractSlideLayoutFromHtml(slide(`
+    <div style="transform:translateX(10px)"><h1>Title</h1></div>
+  `)), /unsupported CSS.*stacking.*transform/i);
+  await assert.rejects(extractSlideLayoutFromHtml(slide(`
+    <table><tr style="isolation:isolate"><td>Cell</td></tr></table>
+  `)), /unsupported CSS.*stacking.*isolation/i);
+  const layout = await extractSlideLayoutFromHtml(slide('<div style="position:relative;z-index:auto">Visible</div>'));
+  assert.equal(layout.elements[0]?.kind, 'text');
+});
+
 test('rejects unsupported elements, active attributes, and unknown declarative elements', browserTest, async () => {
   for (const [content, expected] of [
     ['<script>document.querySelector("main").remove()</script>', /unsupported.*script/i],

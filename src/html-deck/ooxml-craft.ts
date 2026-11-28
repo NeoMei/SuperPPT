@@ -50,6 +50,22 @@ export function ensureCjkFontTriad(slideXml: string, defaultFont: string): strin
   });
 }
 
+function normalizeGeneratedSlideXml(xml: string): string {
+  // PptxGenJS assigns IDs independently for some graphic frames and emits
+  // paragraph properties for each run. DrawingML expects slide-wide IDs
+  // and a single properties element at the start of each paragraph.
+  let nextId = 1;
+  return xml.replace(/<p:cNvPr id="\d+"/g, () => `<p:cNvPr id="${nextId++}"`)
+    .replace(/<a:p>[\s\S]*?<\/a:p>/g, paragraph => {
+      let propertiesSeen = false;
+      return paragraph.replace(/<a:pPr\b[^>]*\/>|<a:pPr\b[^>]*>[\s\S]*?<\/a:pPr>/g, properties => {
+        if (propertiesSeen) return '';
+        propertiesSeen = true;
+        return properties;
+      });
+    });
+}
+
 function softShadowXml(alphaPct = 8): string {
   const alphaVal = Math.round(alphaPct * 1000);
   return `<a:effectLst><a:outerShdw blurRad="101600" dist="25400" dir="5400000" algn="tl" rotWithShape="0"><a:srgbClr val="0F172A"><a:alpha val="${alphaVal}"/></a:srgbClr></a:outerShdw></a:effectLst>`;
@@ -136,7 +152,7 @@ export async function applyExecutiveOoxmlCraft(
       zeroMarginObjectNames: [],
     };
     let xml = await file.async('string');
-    xml = applyShapePostProcessing(xml, meta);
+    xml = applyShapePostProcessing(normalizeGeneratedSlideXml(xml), meta);
     xml = ensureCjkFontTriad(xml, meta.fontName);
     archive.file(slidePath, xml);
   }

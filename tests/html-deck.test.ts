@@ -209,6 +209,33 @@ test('Chrome CSS DOM extractor converts live HTML/CSS slide into verified native
   assert.ok(previewBytes.length > 1000);
 });
 
+test('retains centered text, editable paragraph breaks, and measured merged-table columns in OOXML', { skip: !findChromeExecutable() }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'superppt-html-native-layout-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const pptxPath = join(dir, 'layout.pptx');
+  const html = `<!doctype html><main data-pptx-slide style="position:relative;width:1280px;height:720px;font-family:PingFang SC">
+    <div style="display:flex;justify-content:center;align-items:center;width:220px;height:60px">居中标签</div>
+    <div style="white-space:pre-wrap;width:400px;height:100px">第一行  对齐
+第二行<strong>加粗</strong><br>第三行</div>
+    <table style="table-layout:fixed;border-collapse:collapse;width:400px"><colgroup><col style="width:150px"><col style="width:250px"></colgroup>
+      <tr><th colspan="2">合并表头</th></tr><tr><td>甲</td><td>乙</td></tr>
+    </table>
+  </main>`;
+  await buildPptxFromHtmlSlides([{ id: 'native-layout', html }], pptxPath, { trustedRoot: dir });
+  const zip = await readBoundedPptxArchiveFile(pptxPath);
+  const slide = await zip.file('ppt/slides/slide1.xml')!.async('string');
+  assert.match(slide, /<a:pPr[^>]*algn="ctr"[\s\S]*?<a:t>居中标签<\/a:t>/);
+  assert.match(slide, /<a:t>第一行  对齐<\/a:t>[\s\S]*?<\/a:p><a:p>[\s\S]*?<a:t>第二行<\/a:t>/);
+  assert.match(slide, /<a:t>加粗<\/a:t>[\s\S]*?<\/a:p><a:p>[\s\S]*?<a:t>第三行<\/a:t>/);
+  assert.deepEqual([...slide.matchAll(/<a:gridCol w="(\d+)"/g)].map(match => Math.round(Number(match[1]) / 9525)), [150, 250]);
+  assert.match(slide, /gridSpan="2"/);
+  for (const [paragraph] of slide.matchAll(/<a:p>[\s\S]*?<\/a:p>/g)) {
+    assert.ok([...paragraph.matchAll(/<a:pPr\b/g)].length <= 1);
+  }
+  const ids = [...slide.matchAll(/<p:cNvPr id="(\d+)"/g)].map(match => match[1]);
+  assert.equal(new Set(ids).size, ids.length);
+});
+
 test('professional HTML workflow renders and reuses native slides, regenerates one page, and delivers with zero image calls', { skip: !findChromeExecutable() }, async t => {
   const { root } = await fixtureTask();
   t.after(() => rm(join(root, '..'), { recursive: true, force: true }));

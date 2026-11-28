@@ -71,7 +71,7 @@ async function withChromePage<T>(
     const page = join(directory, 'slide.html');
     await writeFile(page, html, 'utf8');
     return await operation(async argument => {
-      const { stdout } = await execFileAsync(executable, [
+      const args = [
         '--headless=new',
         '--disable-gpu',
         '--disable-background-networking',
@@ -86,8 +86,22 @@ async function withChromePage<T>(
         '--force-device-scale-factor=1',
         argument,
         pathToFileURL(page).href,
-      ], { maxBuffer: 16 * 1024 * 1024, timeout: 30_000, killSignal: 'SIGKILL', windowsHide: true });
-      return stdout;
+      ];
+      try {
+        const { stdout } = await execFileAsync(executable, args, {
+          maxBuffer: 16 * 1024 * 1024, timeout: 30_000, killSignal: 'SIGKILL', windowsHide: true,
+        });
+        return stdout;
+      } catch (error) {
+        const failure = error as { code?: unknown; stdout?: string; stderr?: string };
+        // Chrome can complete the capture and then time out while tearing down
+        // its macOS process. The caller still validates the full capture.
+        if (process.platform === 'darwin' && failure.code === 2
+          && failure.stderr?.includes('Teardown watchdog expired; recording dump and terminating.')) {
+          return failure.stdout ?? '';
+        }
+        throw error;
+      }
     }, directory);
   } finally {
     await rm(directory, { recursive: true, force: true, maxRetries: 4 });
@@ -105,8 +119,11 @@ export async function screenshotHtml(html: string, options: { chromePath?: strin
     const screenshot = join(directory, 'slide.png');
     await run(`--screenshot=${screenshot}`);
     const png = await readFile(screenshot);
-    const { width, height } = await sharp(png).metadata();
-    if (width === SLIDE_WIDTH_PX && height === SLIDE_HEIGHT_PX) return png;
-    return sharp(png).resize(SLIDE_WIDTH_PX, SLIDE_HEIGHT_PX, { fit: 'fill' }).png().toBuffer();
+    const preview = sharp(png, { failOn: 'error' });
+    const { width, height } = await preview.metadata();
+    if (width !== SLIDE_WIDTH_PX || height !== SLIDE_HEIGHT_PX) {
+      preview.resize(SLIDE_WIDTH_PX, SLIDE_HEIGHT_PX, { fit: 'fill' });
+    }
+    return preview.png().toBuffer();
   });
 }

@@ -1,14 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import JSZip from 'jszip';
+import PptxGenJS from 'pptxgenjs';
 import { readyDeck, submitWork, generateFixture } from './helpers/fast-flow.js';
-import { readTask, readTaskJson, writeTaskJson, atomicWrite, hash } from '../src/project/task-store.js';
+import { readTask, readTaskJson, writeTaskJson, updateTask, atomicWrite, hash } from '../src/project/task-store.js';
 import { readBatchJob, readBatchCheckpoint } from '../src/generation/task-batch.js';
-import { editTask, readTaskSession, readTaskRevision, presentTaskEdit } from '../src/deck-revisions/task-deck.js';
+import { editTask, readTaskSession, readTaskRevision } from '../src/deck-revisions/task-deck.js';
+import { readNativeChartParts } from '../src/deck-revisions/archive.js';
+import { spliceTaskSlide } from '../src/deck-revisions/task-splice.js';
 import { decideTask } from '../src/workflow/decide.js';
 import { createPresentation } from '../src/deck/pptx.js';
+import { resolvePresentationConstructor } from '../src/deck/presentation-service.js';
 import { prepareTaskConversion } from '../src/editable/task-conversion.js';
 import { resolveTaskDependencies, TaskDependenciesSchema } from '../src/dependencies/task-dependencies.js';
 
@@ -101,6 +105,73 @@ test('delivery preserves an existing differently named-content file and selects 
   if (reply.kind !== 'done') throw new Error('Expected delivery');
   assert.match(reply.deck.relativePath, /^交付\/效率测试-[a-f0-9]{12}\.pptx$/);
   assert.equal(hash(await readFile(join(root, reply.deck.relativePath))), reply.deck.sha256);
+});
+
+test('agent edit preserves existing chart dependencies and accepts a target-specific chart', async () => {
+  const { root } = await readyDeck(), original = (await readTask(root)).currentDeck!;
+  const revision = await readTaskRevision(root, original.revisionId);
+  const parentPath = join(root, original.relativePath);
+  const donorPath = join(root, 'chart-donor.pptx');
+  const Presentation = resolvePresentationConstructor(PptxGenJS);
+  const pptx = new Presentation();
+  pptx.layout = 'LAYOUT_WIDE';
+  pptx.addSlide().addChart(pptx.ChartType.doughnut, [{ name: 'Series', labels: ['A', 'B'], values: [80, 20] }], {
+    x: 1, y: 1, w: 5, h: 3,
+  });
+  await atomicWrite(donorPath, await pptx.write({ outputType: 'nodebuffer' }) as Buffer);
+  await spliceTaskSlide(parentPath, revision.topology.entries[0]!.slidePart, donorPath, { professionalHtml: true });
+  const parentBytes = await readFile(parentPath);
+  const parent = { ...original, sha256: hash(parentBytes) };
+  await writeTaskJson(root, `output/deck-revisions/${original.revisionId}/revision.json`, { ...revision, ...parent });
+  await updateTask(root, state => ({ ...state, currentDeck: parent }));
+
+  const parentZip = await JSZip.loadAsync(parentBytes);
+  const chart = Object.keys(parentZip.files).find(name => /^ppt\/charts\/[^/]+\.xml$/.test(name));
+  assert.ok(chart);
+  const { workbookPart } = await readNativeChartParts(parentZip, chart);
+  const chartRels = `ppt/charts/_rels/${basename(chart)}.rels`;
+  const updateWorkbookValue = async (zip: JSZip) => {
+    const workbook = await JSZip.loadAsync(await zip.file(workbookPart)!.async('nodebuffer'));
+    const sheetPart = 'xl/worksheets/sheet1.xml';
+    const sheet = await workbook.file(sheetPart)!.async('string');
+    assert.match(sheet, /<v>80<\/v>/);
+    workbook.file(sheetPart, sheet.replace('<v>80</v>', '<v>75</v>'));
+    zip.file(workbookPart, await workbook.generateAsync({ type: 'nodebuffer' }));
+  };
+  const reply = await editTask(root, { pageNumber: 2, mode: 'agent', route: 'direct-edit', instruction: 'Update page 2' });
+  const session = await readTaskSession(root), candidate = join(root, session.candidatePath);
+  const pending = await readTask(root);
+  for (const part of [chart, chartRels, workbookPart]) {
+    const zip = await JSZip.loadAsync(parentBytes);
+    if (part === workbookPart) await updateWorkbookValue(zip);
+    else {
+      const xml = await zip.file(part)!.async('string');
+      const revised = part === chart
+        ? xml.replace('<c:v>80</c:v>', '<c:v>75</c:v>')
+        : xml.replace('../embeddings/', '/ppt/embeddings/');
+      assert.notEqual(revised, xml, part);
+      zip.file(part, revised);
+    }
+    await atomicWrite(candidate, await zip.generateAsync({ type: 'nodebuffer' }));
+    await assert.rejects(() => submitWork(root, reply, { edited: true }), /existing chart dependency/, part);
+    assert.deepEqual(await readTask(root), pending);
+    assert.equal((await readTaskSession(root)).presentedSha256, null);
+  }
+
+  await atomicWrite(candidate, parentBytes);
+  await spliceTaskSlide(candidate, revision.topology.entries[1]!.slidePart, donorPath, { professionalHtml: true });
+  const selectedEdit = await submitWork(root, reply, { edited: true });
+  assert.equal(selectedEdit.kind, 'decision');
+  await decideTask(root, { decisionId: (await readTask(root)).pendingDecision!.id, action: 'confirm-agent-edit', confirmedSha256: hash(await readFile(candidate)) });
+
+  await editTask(root, { pageNumber: 1, mode: 'manual', route: 'direct-edit', instruction: '' });
+  const manualPath = join(root, (await readTaskSession(root)).candidatePath);
+  const manualZip = await JSZip.loadAsync(await readFile(manualPath));
+  await updateWorkbookValue(manualZip);
+  const manualBytes = await manualZip.generateAsync({ type: 'nodebuffer' });
+  await atomicWrite(manualPath, manualBytes);
+  await decideTask(root, { decisionId: (await readTask(root)).pendingDecision!.id, action: 'saved-and-closed' });
+  assert.equal((await readTask(root)).currentDeck!.sha256, hash(manualBytes));
 });
 
 test('one-page donor activation and actual text editing retain all other pages, then require candidate confirmation', async () => {

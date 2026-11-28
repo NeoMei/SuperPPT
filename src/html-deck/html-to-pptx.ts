@@ -15,27 +15,29 @@ const dataUriPng = (buf: Buffer): string => `data:image/png;base64,${buf.toStrin
 
 function buildTextProps(paragraphs: TextParagraph[], defaultFont: string) {
   const result: Array<{ text: string; options: Record<string, unknown> }> = [];
-  for (let pIdx = 0; pIdx < paragraphs.length; pIdx += 1) {
-    const para = paragraphs[pIdx]!;
-    for (let rIdx = 0; rIdx < para.runs.length; rIdx += 1) {
-      const run = para.runs[rIdx]!;
-      const isLastRunOfPara = rIdx === para.runs.length - 1;
-      const isLastPara = pIdx === paragraphs.length - 1;
-      result.push({
-        text: run.text,
-        options: {
-          fontFace: run.fontName ?? defaultFont,
-          fontSize: run.fontSizePt,
-          bold: run.bold,
-          italic: run.italic,
-          color: cleanHex(run.color),
-          align: para.align,
-          lineSpacingMultiple: para.lineSpacing,
-          paraSpaceAfter: para.spaceAfterPt,
-          breakLine: isLastRunOfPara && !isLastPara,
-          lang: 'zh-CN',
-        },
-      });
+  for (const [paragraphIndex, paragraph] of paragraphs.entries()) {
+    const lastParagraph = paragraphIndex === paragraphs.length - 1;
+    for (const [runIndex, run] of paragraph.runs.entries()) {
+      const lastRun = runIndex === paragraph.runs.length - 1;
+      const lines = run.text.split(/\r?\n/);
+      for (const [lineIndex, text] of lines.entries()) {
+        const lastLine = lineIndex === lines.length - 1;
+        result.push({
+          text,
+          options: {
+            fontFace: run.fontName ?? defaultFont,
+            fontSize: run.fontSizePt,
+            bold: run.bold,
+            italic: run.italic,
+            color: cleanHex(run.color),
+            align: paragraph.align,
+            lineSpacingMultiple: paragraph.lineSpacing,
+            paraSpaceAfter: paragraph.spaceAfterPt,
+            breakLine: !lastLine || (lastRun && !lastParagraph),
+            lang: 'zh-CN',
+          },
+        });
+      }
     }
   }
   return result;
@@ -170,6 +172,7 @@ export async function buildPptxFromSlideLayouts(
             x: el.xIn,
             y: el.yIn,
             w: el.wIn,
+            h: el.hIn,
             colW: el.colWidthsIn,
             rowH: el.rowHeightsIn,
             autoPage: false,

@@ -32,7 +32,7 @@ function mountStaticHtml(html) {
 
   const elements = new Set((
     'div main section article aside header footer nav address h1 h2 h3 h4 h5 h6 hgroup p span ' +
-    'strong b em i br code small cite abbr bdi bdo time blockquote ' +
+    'strong b em i br pre code small cite abbr bdi bdo time blockquote ' +
     'ul ol li dl dt dd figure figcaption table thead tbody tfoot tr td th col colgroup'
   ).split(' '));
   const attributes = new Set(['id', 'class', 'style', 'lang', 'dir', 'title', 'role', 'hidden']);
@@ -122,84 +122,153 @@ function extractLayout() {
     return Boolean(cs.boxShadow && cs.boxShadow !== 'none');
   }
 
-  function parseAlign(textAlign) {
+  function flexAlignment(cs, horizontal) {
+    if (cs.display !== 'flex' && cs.display !== 'inline-flex') return null;
+    const column = cs.flexDirection.startsWith('column');
+    const mainAxis = horizontal ? !column : column;
+    // Chrome can serialize flex-start/end using their flow-start/end aliases.
+    const value = (mainAxis ? cs.justifyContent : cs.alignItems)
+      .replace(/^(?:safe|unsafe) /, '').replace(/^flow-/, 'flex-');
+    if (value === 'center') return 'center';
+    if (value === 'left') return 'start';
+    if (value === 'right') return 'end';
+    if (!['start', 'end', 'self-start', 'self-end', 'flex-start', 'flex-end'].includes(value)) return null;
+    const rtl = horizontal && cs.direction === 'rtl';
+    const reverse = value.startsWith('flex-') && mainAxis && cs.flexDirection.endsWith('-reverse');
+    const atEnd = value.endsWith('end') !== (rtl !== reverse);
+    return atEnd ? 'end' : 'start';
+  }
+
+  function parseAlign(cs) {
+    const flex = flexAlignment(cs, true);
+    if (flex) return flex === 'start' ? 'left' : flex === 'end' ? 'right' : 'center';
+    const { textAlign, direction } = cs;
     if (textAlign === 'center') return 'center';
-    if (textAlign === 'right' || textAlign === 'end') return 'right';
+    if (textAlign === 'right' || (textAlign === 'end' && direction !== 'rtl')
+      || (textAlign === 'start' && direction === 'rtl')) return 'right';
     if (textAlign === 'justify') return 'justify';
     return 'left';
   }
 
   function parseValign(cs) {
-    if (cs.display === 'flex' || cs.display === 'inline-flex') {
-      const jc = cs.flexDirection.startsWith('column') ? cs.justifyContent : cs.alignItems;
-      if (jc === 'center') return 'middle';
-      if (jc === 'flex-end' || jc === 'end') return 'bottom';
-    }
+    const flex = flexAlignment(cs, false);
+    if (flex) return flex === 'center' ? 'middle' : flex === 'end' ? 'bottom' : 'top';
     if (cs.verticalAlign === 'middle') return 'middle';
     if (cs.verticalAlign === 'bottom') return 'bottom';
     return 'top';
   }
 
-  function extractParagraphs(el, defaultFont) {
-    const paragraphs = [];
-    const blockTags = new Set(['P', 'DIV', 'LI', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6']);
-    function collectRuns(node, runs) {
+  const blockTags = new Set(['P', 'DIV', 'LI', 'PRE', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6']);
+
+  function whitespaceMode(cs) {
+    if (cs.whiteSpaceCollapse) return cs.whiteSpaceCollapse;
+    if (cs.whiteSpace === 'pre' || cs.whiteSpace === 'pre-wrap') return 'preserve';
+    if (cs.whiteSpace === 'pre-line') return 'preserve-breaks';
+    return cs.whiteSpace === 'break-spaces' ? 'break-spaces' : 'collapse';
+  }
+
+  function hasDirectText(el, cs) {
+    const mode = whitespaceMode(cs);
+    const collapsible = mode === 'collapse' ? /^[ \\t\\r\\n]*$/ : /^[ \\t]*$/;
+    return [...el.childNodes].some(node => node.nodeType === Node.TEXT_NODE && node.data.length > 0
+      && (mode === 'preserve' || mode === 'break-spaces' || !collapsible.test(node.data)));
+  }
+
+  function collectRuns(el, defaultFont) {
+    const runs = [];
+    let lastStyle;
+    let pendingSpace;
+    let lineHasText = false;
+
+    function textStyle(cs) {
+      const weight = parseInt(cs.fontWeight, 10);
+      return {
+        fontSizePt: Math.max(6, pxToPt(parseFloat(cs.fontSize) || 15)),
+        bold: !isNaN(weight) ? weight >= 600 : cs.fontWeight === 'bold',
+        italic: cs.fontStyle === 'italic',
+        color: toHex(cs.color) || '#1E293B',
+        fontName: primaryFont(cs.fontFamily) || defaultFont,
+      };
+    }
+
+    function append(style, text) {
+      if (!text) return;
+      if (style === lastStyle) runs[runs.length - 1].text += text;
+      else runs.push({ ...style, text });
+      lastStyle = style;
+      lineHasText = !text.endsWith('\\n');
+    }
+
+    function flushSpace() {
+      if (pendingSpace && lineHasText) append(pendingSpace, ' ');
+      pendingSpace = undefined;
+    }
+
+    function lineBreak(style) {
+      pendingSpace = undefined;
+      append(style, '\\n');
+    }
+
+    function visit(node) {
       if (node.nodeType === Node.TEXT_NODE) {
-        const raw = node.textContent || '';
-        const text = raw.replace(/[ \\t\\r\\n]+/g, ' ');
-        if (!text) return;
-        const parent = node.parentElement || el;
-        const cs = getComputedStyle(parent);
-        const weight = parseInt(cs.fontWeight, 10);
-        runs.push({
-          text,
-          fontSizePt: Math.max(6, pxToPt(parseFloat(cs.fontSize) || 15)),
-          bold: !isNaN(weight) ? weight >= 600 : cs.fontWeight === 'bold',
-          italic: cs.fontStyle === 'italic',
-          color: toHex(cs.color) || '#1E293B',
-          fontName: primaryFont(cs.fontFamily) || defaultFont,
-        });
+        const cs = getComputedStyle(node.parentElement || el);
+        const style = textStyle(cs);
+        const mode = whitespaceMode(cs);
+        const text = node.data.replace(/\\r\\n?/g, '\\n');
+        if (mode === 'preserve' || mode === 'break-spaces') {
+          if (text.startsWith('\\n')) pendingSpace = undefined;
+          flushSpace();
+          append(style, text);
+        } else {
+          const tokens = mode === 'preserve-breaks'
+            ? /\\n|[ \\t]+|[^ \\t\\n]+/g
+            : /[ \\t\\n]+|[^ \\t\\n]+/g;
+          for (const token of text.match(tokens) || []) {
+            if (mode === 'preserve-breaks' && token === '\\n') lineBreak(style);
+            else if (/^[ \\t\\n]/.test(token)) pendingSpace ??= style;
+            else {
+              flushSpace();
+              append(style, token);
+            }
+          }
+        }
       } else if (node.nodeType === Node.ELEMENT_NODE) {
         if (node.tagName === 'STYLE' || node.dataset.pptxIgnore === 'true') return;
         const cs = getComputedStyle(node);
         if (cs.display === 'none' || cs.visibility !== 'visible' || Number(cs.opacity) === 0) return;
         checkVisualStyle(node, cs);
         if (node.tagName === 'BR') {
-          runs.push({ text: '\\n', fontSizePt: 11, bold: false, italic: false, color: '#1E293B', fontName: defaultFont });
+          lineBreak(textStyle(cs));
           return;
         }
-        for (const child of node.childNodes) collectRuns(child, runs);
+        for (const child of node.childNodes) visit(child);
       }
     }
 
+    visit(el);
+    return runs;
+  }
+
+  function extractParagraphs(el, defaultFont) {
+    const cs = getComputedStyle(el);
     const children = contentChildren(el);
     const childBlocks = children.filter(c => blockTags.has(c.tagName));
-    if (childBlocks.length > 0 && [...el.childNodes].every(n => n.nodeType !== Node.TEXT_NODE || !n.textContent.trim())) {
-      if (childBlocks.length !== children.length) {
+    if (childBlocks.length > 0) {
+      if (childBlocks.length !== children.length || hasDirectText(el, cs)) {
         throw new Error('Unsupported mixed inline and block content in <' + el.localName + '>');
       }
-      for (const blk of childBlocks) {
-        const cs = getComputedStyle(blk);
-        const runs = [];
-        collectRuns(blk, runs);
-        if (runs.some(run => run.text.trim() || run.text === '\\n')) {
-          const fs = parseFloat(cs.fontSize) || 15;
-          const lh = parseFloat(cs.lineHeight);
-          const lineSpacing = !isNaN(lh) && fs > 0 ? Math.max(1.0, Math.min(2.2, Math.round((lh / fs) * 100) / 100)) : 1.25;
-          const spaceAfterPt = Math.max(0, pxToPt(parseFloat(cs.marginBottom) || 0));
-          paragraphs.push({ runs, align: parseAlign(cs.textAlign), lineSpacing, spaceAfterPt });
-        }
-      }
-    } else {
-      const cs = getComputedStyle(el);
-      const runs = [];
-      collectRuns(el, runs);
-      if (runs.some(run => run.text.trim() || run.text === '\\n')) {
-        const fs = parseFloat(cs.fontSize) || 15;
-        const lh = parseFloat(cs.lineHeight);
-        const lineSpacing = !isNaN(lh) && fs > 0 ? Math.max(1.0, Math.min(2.2, Math.round((lh / fs) * 100) / 100)) : 1.25;
-        paragraphs.push({ runs, align: parseAlign(cs.textAlign), lineSpacing, spaceAfterPt: 0 });
-      }
+    }
+    const paragraphs = [];
+    for (const block of childBlocks.length ? childBlocks : [el]) {
+      const runs = collectRuns(block, defaultFont);
+      if (!runs.length) continue;
+      const style = block === el ? cs : getComputedStyle(block);
+      const fontSize = parseFloat(style.fontSize) || 15;
+      const lineHeight = parseFloat(style.lineHeight);
+      const lineSpacing = Number.isFinite(lineHeight)
+        ? Math.max(1.0, Math.min(2.2, Math.round((lineHeight / fontSize) * 100) / 100)) : 1.25;
+      const spaceAfterPt = block === el ? 0 : Math.max(0, pxToPt(parseFloat(style.marginBottom) || 0));
+      paragraphs.push({ runs, align: parseAlign(style), lineSpacing, spaceAfterPt });
     }
     return paragraphs;
   }
@@ -218,6 +287,7 @@ function extractLayout() {
     if (cs.visibility !== 'visible' || Number(cs.opacity) === 0 || container.dataset.pptxIgnore === 'true') {
       throw new Error('Slide canvas must be visible');
     }
+    if (container !== root) checkStackingStyle(container, cs);
   }
   const bgHex = toHex(rootCs.backgroundColor) || toHex(getComputedStyle(document.body).backgroundColor) || '#F7F9FC';
   const defaultFont = primaryFont(rootCs.fontFamily);
@@ -242,6 +312,42 @@ function extractLayout() {
 
   function contentChildren(el) {
     return [...el.children].filter(child => child.tagName !== 'STYLE' && child.dataset.pptxIgnore !== 'true');
+  }
+
+  function isHidden(cs) {
+    return cs.display === 'none' || cs.visibility !== 'visible' || Number(cs.opacity) === 0;
+  }
+
+  function checkStackingStyle(el, cs) {
+    const stackingProperties = [
+      ['z-index', cs.zIndex !== 'auto'],
+      ['position', cs.position === 'fixed' || cs.position === 'sticky'],
+      ['opacity', Number(cs.opacity) < 1],
+      ['mix-blend-mode', cs.mixBlendMode !== 'normal'],
+      ['isolation', cs.isolation === 'isolate'],
+      ['contain', /\\b(?:layout|paint|strict|content)\\b/.test(cs.contain)],
+      ['container-type', /\\b(?:size|inline-size)\\b/.test(cs.containerType)],
+    ];
+    for (const name of ['transform', 'translate', 'rotate', 'scale', 'filter', 'backdrop-filter', 'perspective',
+      'clip-path', 'mask-image', 'mask-border-source']) {
+      const value = cs.getPropertyValue(name);
+      stackingProperties.push([name, value && value !== 'none']);
+    }
+    const willChange = cs.willChange.split(',').map(property => property.trim());
+    const unsupported = stackingProperties.find(([, active]) => active)?.[0]
+      || (stackingProperties.some(([name]) => willChange.includes(name)) ? 'will-change' : null)
+      || (cs.order !== '0' ? 'order' : null);
+    if (unsupported) {
+      throw new Error('Unsupported CSS stacking property ' + unsupported + ' on <' + el.localName
+        + '>; use HTML source order for slide layers');
+    }
+  }
+
+  function checkStackingTree(el) {
+    const cs = getComputedStyle(el);
+    if (isHidden(cs)) return;
+    checkStackingStyle(el, cs);
+    for (const child of contentChildren(el)) checkStackingTree(child);
   }
 
   function checkVisualStyle(el, cs) {
@@ -274,6 +380,91 @@ function extractLayout() {
     return items;
   }
 
+  function measureTableGrid(el, trs, rect, css) {
+    const maxColumns = 30;
+    const occupiedUntil = [];
+    const edges = [];
+    const rtl = css.direction === 'rtl';
+    let columnCount = 0;
+    let groupEnd = 0;
+
+    function measure(cell, startColumn, endColumn, fallback = false) {
+      const bounds = cell.getBoundingClientRect();
+      if (bounds.width <= 0) {
+        if (fallback) return;
+        throw new Error('Table cells must have a measurable width');
+      }
+      const start = edges[startColumn] ??= {};
+      const end = edges[endColumn] ??= {};
+      const left = rtl ? rect.right - bounds.right : bounds.left - rect.left;
+      const right = rtl ? rect.right - bounds.left : bounds.right - rect.left;
+      if (!fallback || start.left === undefined) start.left = left;
+      if (!fallback || end.right === undefined) end.right = right;
+    }
+
+    const rows = trs.map((tr, rowIndex) => {
+      if (rowIndex === groupEnd) {
+        groupEnd = rowIndex + 1;
+        while (trs[groupEnd]?.parentElement === tr.parentElement) groupEnd += 1;
+      }
+      let startColumn = 0;
+      const cells = [...tr.cells].map(td => {
+        while (occupiedUntil[startColumn] > rowIndex) startColumn += 1;
+        const endColumn = startColumn + td.colSpan;
+        if (endColumn > maxColumns) throw new Error('Table supports at most ' + maxColumns + ' logical columns');
+        const rowsRemaining = groupEnd - rowIndex;
+        const rowSpan = td.rowSpan === 0 ? rowsRemaining : Math.min(td.rowSpan, rowsRemaining);
+        for (let column = startColumn; column < endColumn; column += 1) {
+          if (occupiedUntil[column] > rowIndex) throw new Error('Overlapping table cell spans are unsupported');
+          occupiedUntil[column] = rowIndex + rowSpan;
+        }
+        measure(td, startColumn, endColumn);
+        startColumn = endColumn;
+        return { td, rowSpan };
+      });
+      while (occupiedUntil[startColumn] > rowIndex) startColumn += 1;
+      columnCount = Math.max(columnCount, startColumn);
+      const trailingSpans = occupiedUntil.slice(startColumn).map(end => end > rowIndex);
+      return { cells, endColumn: startColumn, trailingSpans };
+    });
+
+    let definedColumns = 0;
+    for (const col of el.querySelectorAll('col, colgroup')) {
+      if (col.tagName === 'COLGROUP' && col.children.length) continue;
+      const endColumn = definedColumns + col.span;
+      if (endColumn > maxColumns) throw new Error('Table supports at most ' + maxColumns + ' logical columns');
+      measure(col, definedColumns, endColumn, true);
+      definedColumns = endColumn;
+    }
+    columnCount = Math.max(columnCount, definedColumns);
+    if (!columnCount) throw new Error('Table requires cells in a logical column grid');
+
+    // For separate borders the two adjacent edges enclose the cell spacing.
+    // Place grid boundaries in the middle so the native grid fills the table.
+    const halfGap = css.borderCollapse === 'separate' ? (parseFloat(css.borderSpacing) || 0) / 2 : 0;
+    const boundaries = [0];
+    for (let column = 1; column < columnCount; column += 1) {
+      const { left, right } = edges[column] || {};
+      if (left !== undefined && right !== undefined) boundaries[column] = (left + right) / 2;
+      else if (left !== undefined) boundaries[column] = left - halfGap;
+      else if (right !== undefined) boundaries[column] = right + halfGap;
+    }
+    boundaries[columnCount] = rect.width;
+
+    const colWidthsIn = [];
+    let previous = 0;
+    for (let column = 1; column <= columnCount; column += 1) {
+      if (boundaries[column] === undefined) continue;
+      // A column spanned in every row has no visible boundary to measure.
+      const count = column - previous;
+      const width = pxToIn((boundaries[column] - boundaries[previous]) / count);
+      if (width <= 0) throw new Error('Table requires increasing logical column boundaries');
+      for (let missing = 0; missing < count; missing += 1) colWidthsIn.push(width);
+      previous = column;
+    }
+    return { rows, colWidthsIn };
+  }
+
   function walk(el) {
     if (el.nodeType !== Node.ELEMENT_NODE) return;
     if (el.tagName === 'STYLE' || el.dataset.pptxIgnore === 'true') return;
@@ -281,7 +472,7 @@ function extractLayout() {
     if (markers.length > 1) throw new Error('Conflicting PPTX markers on <' + el.localName + '>');
     const marker = markers[0];
     const cs = getComputedStyle(el);
-    if (cs.display === 'none' || cs.visibility !== 'visible' || Number(cs.opacity) === 0) {
+    if (isHidden(cs)) {
       if (marker || el.querySelector(markerSelector)) throw new Error('Hidden PPTX element in <' + el.localName + '>');
       return;
     }
@@ -383,21 +574,28 @@ function extractLayout() {
       }
       const trs = [...el.rows];
       if (!trs.length || !measurable) throw new Error('Table requires rows and a measurable width and height');
-      const firstCells = [...trs[0].cells];
-      const colWidthsIn = firstCells.map(cell => Math.max(0.2, pxToIn(cell.getBoundingClientRect().width)));
+      const grid = measureTableGrid(el, trs, box.rect, cs);
+      const { colWidthsIn } = grid;
       const rowHeightsIn = trs.map(tr => Math.max(0.2, pxToIn(tr.getBoundingClientRect().height)));
-      const rows = trs.map(tr => [...tr.cells].map(td => {
-        const tcs = getComputedStyle(td);
-        const paras = extractParagraphs(td, defaultFont);
-        return {
-          paragraphs: paras.length ? paras : [{ runs: [{ text: ' ', fontSizePt: 10.5, bold: false, italic: false, color: '#1E293B', fontName: defaultFont }], align: 'left', lineSpacing: 1.2, spaceAfterPt: 0 }],
-          fillColor: toHex(tcs.backgroundColor) || '#FFFFFF',
-          borderColor: toHex(tcs.borderBottomColor) || '#E2E8F0',
-          valign: 'middle',
-          ...(td.colSpan > 1 ? { colSpan: td.colSpan } : {}),
-          ...(td.rowSpan > 1 ? { rowSpan: td.rowSpan } : {}),
-        };
-      }));
+      const rows = grid.rows.map(({ cells, endColumn, trailingSpans }) => {
+        const row = cells.map(({ td, rowSpan }) => {
+          const tcs = getComputedStyle(td);
+          return {
+            paragraphs: extractParagraphs(td, defaultFont),
+            fillColor: toHex(tcs.backgroundColor) || '#FFFFFF',
+            borderColor: toHex(tcs.borderBottomColor) || '#E2E8F0',
+            valign: 'middle',
+            ...(td.colSpan > 1 ? { colSpan: td.colSpan } : {}),
+            ...(rowSpan > 1 ? { rowSpan } : {}),
+          };
+        });
+        // The native writer expects a complete grid after applying row spans.
+        for (let column = endColumn; column < colWidthsIn.length; column += 1) {
+          if (trailingSpans[column - endColumn]) continue;
+          row.push({ paragraphs: [], fillColor: '#FFFFFF', borderColor: '#E2E8F0', valign: 'middle' });
+        }
+        return row;
+      });
       elements.push({ kind: 'table', xIn: box.xIn, yIn: box.yIn, wIn: box.wIn, hIn: box.hIn, colWidthsIn, rowHeightsIn, rows });
       return;
     }
@@ -416,12 +614,12 @@ function extractLayout() {
         && style.position === 'static' && !child.matches(markerSelector)
         && contentChildren(child).every(isSimpleInline);
     });
-    const directText = [...el.childNodes].some(node => node.nodeType === Node.TEXT_NODE && node.data.trim());
+    const directText = hasDirectText(el, cs);
     if (!isInlineOnly && directText) {
       throw new Error('Unsupported mixed text and layout elements in <' + el.localName + '>; wrap direct text in a separate element');
     }
 
-    if (isInlineOnly && el.textContent.trim()) {
+    if (isInlineOnly) {
       const paragraphs = extractParagraphs(el, defaultFont);
       if (paragraphs.length) {
         if (!measurable) throw new Error('Text in <' + el.localName + '> requires a measurable width and height');
@@ -440,10 +638,10 @@ function extractLayout() {
           rounded: radiusPx >= 1,
           radiusIn: pxToIn(radiusPx),
           shadow,
-          wordWrap: cs.whiteSpace !== 'nowrap',
+          wordWrap: cs.textWrapMode !== 'nowrap' && cs.whiteSpace !== 'nowrap' && cs.whiteSpace !== 'pre',
         });
+        return;
       }
-      return;
     }
 
     if (el !== root && measurable && isVisualBox) {
@@ -462,6 +660,7 @@ function extractLayout() {
     for (const child of children) walk(child);
   }
 
+  checkStackingTree(root);
   walk(root);
   return {
     id: root.dataset.slideId || 'slide-1',
