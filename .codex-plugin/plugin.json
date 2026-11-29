@@ -1,6 +1,6 @@
 {
   "name": "superppt",
-  "version": "0.3.10",
+  "version": "0.3.11",
   "description": "Create PPTX decks with native editable or image-based styles.",
   "author": { "name": "NeoMei", "url": "https://github.com/NeoMei" },
   "homepage": "https://github.com/NeoMei/SuperPPT#readme",
