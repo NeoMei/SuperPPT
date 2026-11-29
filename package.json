@@ -1,6 +1,6 @@
 {
   "name": "superppt",
-  "version": "0.3.10",
+  "version": "0.3.11",
   "description": "Create native editable or image-based PPTX decks with three decisions and selected-page edits.",
   "author": {
     "name": "NeoMei",
